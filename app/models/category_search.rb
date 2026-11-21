@@ -11,8 +11,8 @@ class CategorySearch
     end
   end
 
-  def self.call(categories:, organizations: [], query: "", sort: Flyer::DEFAULT_SORT, origin: nil)
-    selection = Flyer.new(categories: categories, organizations: organizations, query: query, sort: sort)
+  def self.call(categories:, organizations: [], query: "", sort: Flyer::DEFAULT_SORT, origin: nil, service_ids: nil)
+    selection = Flyer.new(categories: categories, organizations: organizations, query: query, sort: sort, service_ids: service_ids)
     raise ArgumentError, selection.errors.full_messages.to_sentence unless selection.valid?
 
     unfiltered = selection.categories.empty?
@@ -24,6 +24,7 @@ class CategorySearch
     # hidden until a publication workflow replaces this prototype visibility
     # rule (issue #65).
     resources = Service.visible
+    resources = resources.where(id: selection.service_ids) if selection.service_ids
     resources = resources.in_categories(selection.categories) unless unfiltered
     # Someone printing for one organization, or a few, sees only what they offer.
     resources = resources.where(organization_id: selection.organizations) if selection.organizations.any?
