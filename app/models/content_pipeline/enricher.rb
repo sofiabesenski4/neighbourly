@@ -9,7 +9,8 @@ module ContentPipeline
   # go in additional details under a fixed set of names that printouts read.
   #
   # It also writes enriched_description, a plain-language description of the
-  # service, and embeds it.
+  # service, and embeds it. That is how chat finds the service, including one
+  # added on the site with no imported row.
   class Enricher
     class InvalidResponse < StandardError; end
 

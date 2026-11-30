@@ -8,8 +8,8 @@
 # imported row (Document) when there is one. A service added by an admin
 # belongs to the form entries source and has no row.
 #
-# Printouts and their map list services. Chat searches the rows, and gives
-# each matched row's service by name and with its current details.
+# Printouts and their map list services. Chat finds an enriched service by
+# its AI description, and a service not enriched yet through its row.
 #
 # Enrichment asks a model to fill in what a service left blank, from the
 # service's own details. A source that uses AI requests it for every row.
@@ -24,8 +24,10 @@ class Service < ApplicationRecord
   belongs_to :confirmed_by, class_name: "User", optional: true
   has_and_belongs_to_many :categories, -> { order(:name) },
     after_add: :categories_changed, after_remove: :categories_changed
+  has_many :service_messages, dependent: :delete_all
 
-  # An embedding of enriched_description, set by enrichment.
+  # An embedding of enriched_description, which is how chat finds the service.
+  # Set by enrichment, so a service nobody enriched isn't searched yet.
   has_neighbors :embedding
   # Where it is, coordinates included, lives on its address.
   has_one :address, as: :addressable, dependent: :destroy, autosave: true
@@ -59,7 +61,7 @@ class Service < ApplicationRecord
   CONFIRMED_DETAILS = %w[name description hours phone email website additional_details].freeze
   before_save :forget_confirmation, if: :confirmed_details_changed?
   # What enrichment describes. Once one of these changes, the AI description
-  # no longer matches, so it is dropped until enrichment runs again.
+  # no longer matches, so chat stops using it until enrichment runs again.
   ENRICHED_DETAILS = (CONFIRMED_DETAILS + %w[organization_id]).freeze
   before_save :forget_enriched_description, if: :enriched_details_changed?
   after_save { @categories_changed = false }
