@@ -125,7 +125,7 @@ module ContentPipeline
       raise InvalidResponse, "The model returned no name." if @service.name.nil?
 
       TEXT_FIELDS.each { |field| @service[field] = result[field] if @service[field].blank? && result[field] }
-      @service.website ||= web_address(result[:website])
+      @service.website ||= ApplicationRecord.web_address(result[:website])
       fill_in_address(result.slice(*ADDRESS_FIELDS).compact)
       @service.organization ||= Organization.for_name(result[:organization], source: @service.source)
       @service.categories = Category.where(name: result[:categories]) if @service.categories.empty? && result[:categories].any?
@@ -152,15 +152,6 @@ module ContentPipeline
         .keys.map { |key| Parsers::Csv.header_key(key.to_s) }
       added = found.reject { |key, value| value.nil? || DETAILS.fetch(key).intersect?(present) }
       @service.additional_details = @service.additional_details.merge(added) if added.any?
-    end
-
-    # A model may give a bare domain like "example.org". Only something that
-    # is, or becomes with https://, a whole web address is kept.
-    def web_address(value)
-      return if value.nil?
-
-      candidate = value.match?(%r{\Ahttps?://}i) ? value : "https://#{value}"
-      candidate if ApplicationRecord.web_address?(candidate)
     end
 
     def describe(asked)
