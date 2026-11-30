@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_21_004559) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -289,6 +289,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
     t.datetime "confirmed_at"
     t.string "confirmation_method"
     t.bigint "confirmed_by_id"
+    t.boolean "enrichment_requested", default: false, null: false
+    t.datetime "enriched_at"
     t.index ["confirmed_by_id"], name: "index_services_on_confirmed_by_id"
     t.index ["document_id"], name: "index_services_on_document_id", unique: true
     t.index ["organization_id"], name: "index_services_on_organization_id"

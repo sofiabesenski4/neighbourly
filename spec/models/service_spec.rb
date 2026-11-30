@@ -62,6 +62,20 @@ RSpec.describe Service, type: :model do
     end
   end
 
+  describe "waiting for enrichment" do
+    it "waits again when someone asks for it again" do
+      listing = service(enrichment_requested: true, enriched_at: 1.day.ago)
+
+      listing.request_enrichment
+
+      expect(listing).to be_awaiting_enrichment
+    end
+
+    it "isn't waiting when nobody asked" do
+      expect(service).not_to be_awaiting_enrichment
+    end
+  end
+
   it "needs a name and a source" do
     service = Service.new
 
@@ -145,11 +159,8 @@ RSpec.describe Service, type: :model do
       expect(created.reload.address.street_address).to be_nil
     end
 
-    it "waits for enrichment while its row is waiting" do
-      source.update!(enrich_documents: true)
-      document = source.documents.create!(title: "Row 1", content: "Name: Community lunch")
-
-      expect { service(document: document, address_attributes: {street_address: "919 Pandora Ave"}) }
+    it "waits for enrichment while the service is waiting for it" do
+      expect { service(enrichment_requested: true, address_attributes: {street_address: "919 Pandora Ave"}) }
         .not_to have_enqueued_job(GeocodeAddressJob)
     end
 

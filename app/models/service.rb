@@ -10,6 +10,9 @@
 #
 # Printouts and their map list services. Chat searches the rows, and gives
 # each matched row's service by name and with its current details.
+#
+# Enrichment asks a model to fill in what a service left blank, from the
+# service's own details. A source that uses AI requests it for every row.
 class Service < ApplicationRecord
   include HasWebsite
 
@@ -92,6 +95,18 @@ class Service < ApplicationRecord
     return unless confirmed_at
 
     [confirmed_at.strftime("%b %-d, %Y"), CONFIRMATION_METHODS[confirmation_method]].compact.join(" ")
+  end
+
+  # Waiting for enrichment to fill in its blanks.
+  def awaiting_enrichment?
+    enrichment_requested? && enriched_at.nil?
+  end
+
+  # Asks for enrichment, as when a source starts using AI. The caller queues
+  # EnrichServiceJob once this is saved.
+  def request_enrichment
+    self.enrichment_requested = true
+    self.enriched_at = nil
   end
 
   def category_names
