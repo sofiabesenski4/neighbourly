@@ -210,7 +210,7 @@ RSpec.describe ContentPipeline::Ingester do
 
         before do
           ingester.ingest(csv)
-          service.update!(enriched_at: Time.current, hours: "Noon")
+          service.update!(enriched_description: "Free lunches.", enriched_at: Time.current, hours: "Noon")
         end
 
         it "keeps the enrichment when the row is unchanged" do
@@ -221,7 +221,7 @@ RSpec.describe ContentPipeline::Ingester do
           document.update_columns(metadata: document.metadata.merge("lat" => 48.43, "lng" => -123.37))
 
           expect { described_class.new(source).ingest(csv) }.not_to have_enqueued_job(EnrichServiceJob)
-          expect(service.reload).to have_attributes(hours: "Noon", enriched_at: be_present)
+          expect(service.reload).to have_attributes(enriched_description: "Free lunches.", enriched_at: be_present)
         end
 
         context "when the file supplies its own coordinates" do
@@ -230,7 +230,7 @@ RSpec.describe ContentPipeline::Ingester do
           it "sets the service again when those coordinates change" do
             described_class.new(source).ingest(csv.sub("48.43", "48.50"))
 
-            expect(service.reload).to have_attributes(enriched_at: nil, hours: nil)
+            expect(service.reload).to have_attributes(enriched_at: nil, enriched_description: nil)
             expect(document.reload.metadata).to include("lat" => "48.50")
           end
         end
@@ -238,27 +238,27 @@ RSpec.describe ContentPipeline::Ingester do
         it "clears enrichment that lands while a changed row is being replaced" do
           allow(source.documents).to receive(:find_or_initialize_by).and_wrap_original do |original, **attributes|
             original.call(**attributes).tap do
-              Service.where(id: service.id).update_all(enriched_at: Time.current, hours: "Filled in")
+              Service.where(id: service.id).update_all(enriched_at: Time.current, enriched_description: "Summary of the old row.")
             end
           end
 
           described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St"))
 
-          expect(service.reload).to have_attributes(enriched_at: nil, hours: nil)
+          expect(service.reload).to have_attributes(enriched_at: nil, enriched_description: nil, embedding: nil)
         end
 
         it "clears enrichment that lands after the importer read the service" do
-          service.update_columns(enriched_at: nil)
+          service.update_columns(enriched_at: nil, enriched_description: nil)
           allow_any_instance_of(Document).to receive(:save_with_category_names!).and_wrap_original do |original, *arguments|
             original.call(*arguments).tap do
               original.receiver.service
-              Service.where(id: service.id).update_all(enriched_at: Time.current, hours: "Filled in")
+              Service.where(id: service.id).update_all(enriched_at: Time.current, enriched_description: "Summary of the old row.")
             end
           end
 
           described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St"))
 
-          expect(service.reload).to have_attributes(enriched_at: nil, hours: nil)
+          expect(service.reload).to have_attributes(enriched_at: nil, enriched_description: nil)
         end
 
         it "sets the service's address again from a changed row, and waits for enrichment to look it up" do
@@ -277,7 +277,7 @@ RSpec.describe ContentPipeline::Ingester do
             .to have_enqueued_job(EnrichServiceJob).with(service)
 
           expect(document.reload).to have_attributes(title: "Harbour Meals", content: "id: 1\nName: Harbour Meals\nAddress: 200 Harbour St")
-          expect(service.reload).to have_attributes(hours: nil, enriched_at: nil)
+          expect(service.reload).to have_attributes(hours: nil, enriched_at: nil, enriched_description: nil)
         end
       end
 

@@ -9,7 +9,7 @@ module ContentPipeline
     # What a changed row no longer says is cleared from its service, and
     # enrichment of the old details is redone. The service forgets an earlier
     # confirmation itself, only if a detail it vouched for now reads differently.
-    CLEARED_SERVICE_FIELDS = %i[description hours phone email website enriched_at]
+    CLEARED_SERVICE_FIELDS = %i[description hours phone email website enriched_at enriched_description embedding]
       .index_with(nil).merge(closed: false, additional_details: {}).freeze
     CLEARED_ADDRESS_FIELDS = %i[street_address city province postal_code country].index_with(nil).freeze
 

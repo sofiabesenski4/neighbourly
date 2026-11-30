@@ -52,6 +52,18 @@ RSpec.describe EnrichServiceJob do
     expect(described_class.new(service).concurrency_key).to eq(described_class.new(Service.find(service.id)).concurrency_key)
   end
 
+  it "retries later when embedding the description is rate limited" do
+    chat = instance_double(RubyLLM::Chat)
+    allow(ContentPipeline::Enricher).to receive(:new).and_call_original
+    allow(RubyLLM).to receive(:chat).and_return(chat)
+    allow(chat).to receive_messages(with_instructions: chat, with_schema: chat,
+      ask: instance_double(RubyLLM::Message, content: {name: "Harbour Meals", summary: "Lunches.", categories: []}.to_json))
+    service
+    allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::RateLimitError, "slow down")
+
+    expect { described_class.perform_now(service) }.to have_enqueued_job(described_class).with(service)
+  end
+
   it "retries later when the connection to the model times out" do
     allow(enricher).to receive(:enrich!).and_raise(Faraday::TimeoutError, "timed out")
 
@@ -59,7 +71,7 @@ RSpec.describe EnrichServiceJob do
   end
 
   it "asks again later when the model's reply cannot be used" do
-    allow(enricher).to receive(:enrich!).and_raise(ContentPipeline::Enricher::InvalidResponse, "The model did not return JSON.")
+    allow(enricher).to receive(:enrich!).and_raise(ContentPipeline::Enricher::InvalidResponse, "The model returned no summary.")
 
     expect { described_class.perform_now(service) }.to have_enqueued_job(described_class).with(service)
   end

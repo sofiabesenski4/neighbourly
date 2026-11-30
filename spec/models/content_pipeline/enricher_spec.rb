@@ -16,7 +16,8 @@ RSpec.describe ContentPipeline::Enricher do
       address_attributes: {street_address: "100 Harbour St"})
   end
   let(:answer) do
-    {name: "Harbour Community Meals", categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
+    {name: "Harbour Community Meals", summary: "Harbour Meals serves free hot lunches on weekdays.",
+     categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
      province: "BC", postal_code: "", hours: "Weekdays noon to 1pm", phone: "250-555-0100", email: "",
      website: "harbourmeals.org", organization: "Harbourside Society", eligibility: "Anyone",
      ages: "", languages: "English, French", intake: "Walk in", cost: "Free"}
@@ -34,10 +35,14 @@ RSpec.describe ContentPipeline::Enricher do
     allow(chat).to receive(:ask) { instance_double(RubyLLM::Message, content: reply) }
   end
 
-  it "marks the service enriched" do
+  it "writes the model's description, embeds it, and marks the service enriched" do
     described_class.new(service).enrich!
 
-    expect(service.reload.enriched_at).to be_present
+    expect(service.reload).to have_attributes(
+      enriched_description: "Harbour Meals serves free hot lunches on weekdays.", enriched_at: be_present
+    )
+    expect(service.embedding.first).to eq(0.25)
+    expect(ContentPipeline::Embedder).to have_received(:embed).with("Harbour Meals serves free hot lunches on weekdays.").once
   end
 
   it "fills in only the fields the service left blank" do
@@ -126,6 +131,12 @@ RSpec.describe ContentPipeline::Enricher do
     )
   end
 
+  it "asks for a description based mostly on the service's own description" do
+    described_class.new(service).enrich!
+
+    expect(chat).to have_received(:with_instructions).with(/Base it mostly on the service's own description/)
+  end
+
   it "uses ENRICHMENT_MODEL when set" do
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("ENRICHMENT_MODEL").and_return("gpt-4.1-mini")
@@ -177,27 +188,27 @@ RSpec.describe ContentPipeline::Enricher do
   end
 
   it "reads JSON wrapped in a code fence" do
-    reply.replace("Here you go:\n```json\n{\"name\": \"Harbour Meals\", \"hours\": \"Noon\", \"categories\": []}\n```")
+    reply.replace("Here you go:\n```json\n{\"name\": \"Harbour Meals\", \"summary\": \"Lunches.\", \"categories\": []}\n```")
 
     described_class.new(service).enrich!
 
-    expect(service.reload.hours).to eq("Noon")
+    expect(service.reload.enriched_description).to eq("Lunches.")
   end
 
   it "finds the JSON object after prose that holds braces of its own" do
-    reply.replace("Fields used: {name}. Result:\n{\"name\": \"Harbour Meals\", \"hours\": \"Noon\", \"categories\": []}\nDone {ok}.")
+    reply.replace("Fields used: {name}. Result:\n{\"name\": \"Harbour Meals\", \"summary\": \"Lunches.\", \"categories\": []}\nDone {ok}.")
 
     described_class.new(service).enrich!
 
-    expect(service.reload.hours).to eq("Noon")
+    expect(service.reload.enriched_description).to eq("Lunches.")
   end
 
   it "treats a field that isn't text as missing" do
-    reply.replace({name: ["Harbour"], categories: [], hours: 12}.to_json)
+    reply.replace({name: ["Harbour"], summary: "Lunches.", categories: [], hours: 12}.to_json)
 
     described_class.new(service).enrich!
 
-    expect(service.reload).to have_attributes(name: "Harbour Meals", hours: nil, enriched_at: be_present)
+    expect(service.reload).to have_attributes(name: "Harbour Meals", hours: nil, enriched_description: "Lunches.")
   end
 
   it "names a nameless import by its row's title when the model gives no name" do
@@ -217,6 +228,12 @@ RSpec.describe ContentPipeline::Enricher do
     expect(added.reload).to be_awaiting_enrichment
   end
 
+  it "raises InvalidResponse when the summary is not text" do
+    reply.replace({name: "Harbour Meals", summary: {text: "Lunches."}, categories: []}.to_json)
+
+    expect { described_class.new(service).enrich! }.to raise_error(described_class::InvalidResponse, /no summary/)
+  end
+
   it "raises InvalidResponse and leaves the service alone when the reply is not JSON" do
     reply.replace("Sorry, I can't help.")
 
@@ -224,15 +241,23 @@ RSpec.describe ContentPipeline::Enricher do
     expect(service.reload.enriched_at).to be_nil
   end
 
+  it "raises the embedding service's error and leaves the service alone when embedding fails" do
+    service
+    allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::RateLimitError, "slow down")
+
+    expect { described_class.new(service).enrich! }.to raise_error(RubyLLM::RateLimitError)
+    expect(service.reload.enriched_at).to be_nil
+  end
+
   describe "while the model is answering" do
     it "saves nothing when another run enriched the service" do
       allow(chat).to receive(:ask) do
-        Service.where(id: service.id).update_all(enriched_at: 1.minute.ago, hours: "Noon")
+        Service.where(id: service.id).update_all(enriched_at: 1.minute.ago, enriched_description: "Earlier.")
         instance_double(RubyLLM::Message, content: reply)
       end
 
       expect { expect(described_class.new(service).enrich!).to be(false) }.not_to have_enqueued_job(EnrichServiceJob)
-      expect(service.reload.hours).to eq("Noon")
+      expect(service.reload.enriched_description).to eq("Earlier.")
     end
 
     # The answer fits the old details, so a fresh run is queued for the new ones.

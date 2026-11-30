@@ -15,13 +15,13 @@ RSpec.describe "Sources", type: :system do
   before do
     allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector)
 
-    # A CSV row's service is enriched after ingestion. Reply with what it fills in.
+    # A CSV row's service is enriched after ingestion. Reply with a description of it.
     chat = instance_double(RubyLLM::Chat)
     allow(RubyLLM).to receive(:chat).and_return(chat)
     allow(chat).to receive_messages(with_instructions: chat, with_schema: chat)
     allow(chat).to receive(:ask) do |prompt|
       name = JSON.parse(prompt[/^Service: (.*)$/, 1])["name"]
-      instance_double(RubyLLM::Message, content: {name: name, categories: [],
+      instance_double(RubyLLM::Message, content: {name: name, summary: "#{name} is a local service.", categories: [],
                                                   street_address: "", city: "Victoria", phone: ""}.to_json)
     end
     # Rows with an address are looked up once ingested.
@@ -195,7 +195,7 @@ RSpec.describe "Sources", type: :system do
         # The row stays as uploaded. Enrichment fills in its service.
         expect(document.content).to eq("Name: Harbour Meals\nAddress: 100 Harbour St")
         service = document.service
-        expect(service).to have_attributes(enriched_at: be_present)
+        expect(service).to have_attributes(enriched_description: "Harbour Meals is a local service.", enriched_at: be_present)
         # The street comes from the file, the city from enrichment, and the lookup ran after both.
         expect(service.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria")
         expect(Geocoder).to have_received(:locate).with("100 Harbour St, Victoria, BC")
@@ -214,7 +214,7 @@ RSpec.describe "Sources", type: :system do
 
         document = Document.find_by!(title: "Harbour Meals")
         expect(document.content).to eq("Name: Harbour Meals\nAddress: 100 Harbour St")
-        expect(document.service).to have_attributes(enrichment_requested: false,
+        expect(document.service).to have_attributes(enrichment_requested: false, enriched_description: nil,
           confirmed_by: admin, confirmation_method: "upload")
         expect(RubyLLM).not_to have_received(:chat)
         expect(page).not_to have_content("AI summaries")

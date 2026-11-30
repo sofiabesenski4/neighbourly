@@ -22,7 +22,11 @@ class Service < ApplicationRecord
   # Who last confirmed the details were right. Removing their account keeps
   # the confirmation, without who made it.
   belongs_to :confirmed_by, class_name: "User", optional: true
-  has_and_belongs_to_many :categories, -> { order(:name) }
+  has_and_belongs_to_many :categories, -> { order(:name) },
+    after_add: :categories_changed, after_remove: :categories_changed
+
+  # An embedding of enriched_description, set by enrichment.
+  has_neighbors :embedding
   # Where it is, coordinates included, lives on its address.
   has_one :address, as: :addressable, dependent: :destroy, autosave: true
   # Blank location fields add no address, but can clear one already there.
@@ -54,6 +58,11 @@ class Service < ApplicationRecord
   # as a re-import of a changed row.
   CONFIRMED_DETAILS = %w[name description hours phone email website additional_details].freeze
   before_save :forget_confirmation, if: :confirmed_details_changed?
+  # What enrichment describes. Once one of these changes, the AI description
+  # no longer matches, so it is dropped until enrichment runs again.
+  ENRICHED_DETAILS = (CONFIRMED_DETAILS + %w[organization_id]).freeze
+  before_save :forget_enriched_description, if: :enriched_details_changed?
+  after_save { @categories_changed = false }
   validates :document_id, uniqueness: true, allow_nil: true
   validate :additional_details_is_an_object
 
@@ -108,6 +117,7 @@ class Service < ApplicationRecord
   def request_enrichment
     self.enrichment_requested = true
     self.enriched_at = nil
+    forget_enriched_description
   end
 
   # What admin pages call it, including while enrichment hasn't named it yet.
@@ -131,6 +141,24 @@ class Service < ApplicationRecord
     return false if confirmed_at.nil? || confirmed_at_changed?
 
     CONFIRMED_DETAILS.any? { |name| attribute_changed?(name) } || address&.changed_for_autosave? || false
+  end
+
+  # A save that writes the description too, as enrichment's own does, is left out.
+  def enriched_details_changed?
+    return false if enriched_description.nil? && embedding.nil?
+    return false if enriched_description_changed? || (enriched_at_changed? && enriched_at.present?)
+
+    ENRICHED_DETAILS.any? { |name| attribute_changed?(name) } || address&.changed_for_autosave? ||
+      @categories_changed || false
+  end
+
+  def categories_changed(_category)
+    @categories_changed = true
+  end
+
+  def forget_enriched_description
+    self.enriched_description = nil
+    self.embedding = nil
   end
 
   def forget_confirmation

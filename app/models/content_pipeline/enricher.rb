@@ -7,8 +7,13 @@ module ContentPipeline
   #
   # Facts with no field of their own, like who is eligible or how to get in,
   # go in additional details under a fixed set of names that printouts read.
+  #
+  # It also writes enriched_description, a plain-language description of the
+  # service, and embeds it.
   class Enricher
     class InvalidResponse < StandardError; end
+
+    MAX_SUMMARY_LENGTH = 2_000
 
     # The details enrichment may add, each with the names a source might
     # already use for it. A service that has any of those keeps its own.
@@ -27,6 +32,7 @@ module ContentPipeline
       You fill in the gaps in one community service's details. People use them to find help, on printouts and in a chatbot.
       Use only facts in the given details. Never guess names, hours, eligibility, locations or contact details. Leave a field empty when the details don't say.
       name: the name of the service, in a few words.
+      summary: two to four plain sentences describing the service by name: what is offered, who it is for, and where and when. Base it mostly on the service's own description, adding what its other details, organization and additional details say.
       categories: every category from the given list that the service clearly fits, spelled exactly as listed. Leave it empty if none fit.
       street_address: where people go, such as "919 Pandora Ave", or a corner such as "Douglas St and Yates St", exactly as given.
       city, province, postal_code: of that address, exactly as given.
@@ -53,6 +59,9 @@ module ContentPipeline
     def enrich!
       asked = facts(@service)
       result = describe(asked)
+      # Embedded here rather than on save, so a rate limit or outage raises
+      # its own error and the job retries it.
+      embedding = Embedder.embed(result[:summary])
 
       address_queued_by_save = false
       saved = @service.with_lock do
@@ -60,6 +69,8 @@ module ContentPipeline
         next false unless @service.awaiting_enrichment? && facts(@service) == asked
 
         fill_in(result)
+        @service.enriched_description = result[:summary]
+        @service.embedding = embedding
         address = @service.address
         address_queued_by_save = address.present? && (address.street_address_changed? || address.city_changed?)
         @service.enriched_at = Time.current
@@ -158,7 +169,7 @@ module ContentPipeline
       parse(response.content, categories)
     end
 
-    TEXT_PROPERTIES = (%w[name street_address city province postal_code hours phone email website organization] + DETAILS.keys).freeze
+    TEXT_PROPERTIES = (%w[name summary street_address city province postal_code hours phone email website organization] + DETAILS.keys).freeze
 
     def schema(categories)
       category = {type: "string"}
@@ -179,9 +190,13 @@ module ContentPipeline
     # dropped. Any other field that is not text is treated as missing.
     def parse(content, categories)
       data = content.is_a?(Hash) ? content.stringify_keys : json_object_in(content.to_s)
+      summary = data["summary"].is_a?(String) ? data["summary"].strip : ""
+      raise InvalidResponse, "The model returned no summary." if summary.blank?
+
       by_name = categories.index_by(&:downcase)
       {
         name: text_in(data["name"])&.truncate(Parsers::Csv::MAX_TITLE_LENGTH),
+        summary: summary.truncate(MAX_SUMMARY_LENGTH),
         categories: Array(data["categories"]).filter_map { |name| by_name[name.to_s.strip.downcase] }.uniq,
         organization: text_in(data["organization"]),
         website: text_in(data["website"]),

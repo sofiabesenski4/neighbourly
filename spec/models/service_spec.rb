@@ -79,6 +79,34 @@ RSpec.describe Service, type: :model do
       expect(listing).to be_awaiting_enrichment
     end
 
+    it "forgets its AI description once a detail it describes changes" do
+      [{hours: "Daily"}, {organization: Organization.create!(name: "Our Place")},
+        {address_attributes: {street_address: "2 Main St"}}, {categories: [Category.create!(name: "Meals")]}].each do |change|
+        listing = service(enriched_at: 1.day.ago, enriched_description: "Lunch daily.", embedding: Array.new(1536, 0.1))
+
+        listing.update!(change)
+
+        expect(listing.reload).to have_attributes(enriched_description: nil, embedding: nil)
+      end
+    end
+
+    it "keeps its AI description when enrichment writes it, or nothing it describes changes" do
+      listing = service(enriched_description: "Lunch daily.")
+      listing.update!(closed: true)
+      expect(listing.reload.enriched_description).to eq("Lunch daily.")
+
+      listing.update!(hours: "Daily", enriched_description: "Lunch every day.", enriched_at: Time.current)
+      expect(listing.reload.enriched_description).to eq("Lunch every day.")
+    end
+
+    it "stops using its old AI description while waiting for a new one" do
+      listing = service(enrichment_requested: true, enriched_at: 1.day.ago, enriched_description: "Lunch daily.")
+
+      listing.request_enrichment
+
+      expect(listing.enriched_description).to be_nil
+    end
+
     it "isn't waiting when nobody asked" do
       expect(service).not_to be_awaiting_enrichment
     end

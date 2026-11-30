@@ -82,6 +82,14 @@ RSpec.describe "Services", type: :request do
       expect(response.body).to include("Name can&#39;t be blank")
     end
 
+    it "shows the AI description" do
+      service.update!(enriched_description: "Community lunch serves hot meals.")
+
+      get service_path(service)
+
+      expect(response.body).to include("AI description", "Community lunch serves hot meals.")
+    end
+
     it "shows a service and where it came from" do
       allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
