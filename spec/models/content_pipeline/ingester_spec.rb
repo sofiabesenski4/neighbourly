@@ -289,6 +289,24 @@ RSpec.describe ContentPipeline::Ingester do
             "3,Bike Repair,,5 Cook St,,\n"
         end
 
+        context "when a row has no name column" do
+          let(:csv) { "id,Address,Ages\n1,100 Harbour St,19+\n" }
+
+          it "leaves the service for enrichment to name when the source asks for it" do
+            source.update!(enrich_documents: true)
+
+            expect { ingester.ingest(csv) }.to have_enqueued_job(EnrichServiceJob)
+            expect(Service.sole).to have_attributes(name: nil, display_name: "Unnamed service", enrichment_requested: true)
+          end
+
+          it "names the service by the row's first value when nothing will enrich it" do
+            source.update!(enrich_documents: false)
+            ingester.ingest(csv)
+
+            expect(Service.sole.name).to eq("1")
+          end
+        end
+
         it "saves a service for each row, linked to its document" do
           expect { ingester.ingest(csv) }.to change(Service, :count).by(3)
 

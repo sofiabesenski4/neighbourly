@@ -16,7 +16,7 @@ RSpec.describe ContentPipeline::Enricher do
       address_attributes: {street_address: "100 Harbour St"})
   end
   let(:answer) do
-    {categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
+    {name: "Harbour Community Meals", categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
      province: "BC", postal_code: "", hours: "Weekdays noon to 1pm", phone: "250-555-0100", email: "",
      website: "harbourmeals.org", organization: "Harbourside Society", eligibility: "Anyone",
      ages: "", languages: "English, French", intake: "Walk in", cost: "Free"}
@@ -48,6 +48,14 @@ RSpec.describe ContentPipeline::Enricher do
       email: nil, website: "https://harbourmeals.org"
     )
     expect(service.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria", province: "BC", postal_code: nil)
+  end
+
+  it "names a service only when it has no name" do
+    service.update_columns(name: nil)
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.name).to eq("Harbour Community Meals")
   end
 
   it "adds other facts to additional details, keeping what the service already has" do
@@ -169,7 +177,7 @@ RSpec.describe ContentPipeline::Enricher do
   end
 
   it "reads JSON wrapped in a code fence" do
-    reply.replace("Here you go:\n```json\n{\"hours\": \"Noon\", \"categories\": []}\n```")
+    reply.replace("Here you go:\n```json\n{\"name\": \"Harbour Meals\", \"hours\": \"Noon\", \"categories\": []}\n```")
 
     described_class.new(service).enrich!
 
@@ -177,7 +185,7 @@ RSpec.describe ContentPipeline::Enricher do
   end
 
   it "finds the JSON object after prose that holds braces of its own" do
-    reply.replace("Fields used: {hours}. Result:\n{\"hours\": \"Noon\", \"categories\": []}\nDone {ok}.")
+    reply.replace("Fields used: {name}. Result:\n{\"name\": \"Harbour Meals\", \"hours\": \"Noon\", \"categories\": []}\nDone {ok}.")
 
     described_class.new(service).enrich!
 
@@ -185,11 +193,28 @@ RSpec.describe ContentPipeline::Enricher do
   end
 
   it "treats a field that isn't text as missing" do
-    reply.replace({categories: [], hours: 12, phone: ["250-555-0100"]}.to_json)
+    reply.replace({name: ["Harbour"], categories: [], hours: 12}.to_json)
 
     described_class.new(service).enrich!
 
-    expect(service.reload).to have_attributes(hours: nil, phone: nil, enriched_at: be_present)
+    expect(service.reload).to have_attributes(name: "Harbour Meals", hours: nil, enriched_at: be_present)
+  end
+
+  it "names a nameless import by its row's title when the model gives no name" do
+    service.update_columns(name: nil)
+    answer[:name] = ""
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.name).to eq("Harbour Meals")
+  end
+
+  it "can't use a reply that doesn't name a service added on the site with no name" do
+    added = Source.form_entry_source.services.create!(enrichment_requested: true, description: "Lunches.")
+    answer[:name] = ""
+
+    expect { described_class.new(added).enrich! }.to raise_error(described_class::InvalidResponse, /no name/)
+    expect(added.reload).to be_awaiting_enrichment
   end
 
   it "raises InvalidResponse and leaves the service alone when the reply is not JSON" do

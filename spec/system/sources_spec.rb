@@ -19,8 +19,10 @@ RSpec.describe "Sources", type: :system do
     chat = instance_double(RubyLLM::Chat)
     allow(RubyLLM).to receive(:chat).and_return(chat)
     allow(chat).to receive_messages(with_instructions: chat, with_schema: chat)
-    allow(chat).to receive(:ask) do
-      instance_double(RubyLLM::Message, content: {categories: [], street_address: "", city: "Victoria", phone: ""}.to_json)
+    allow(chat).to receive(:ask) do |prompt|
+      name = JSON.parse(prompt[/^Service: (.*)$/, 1])["name"]
+      instance_double(RubyLLM::Message, content: {name: name, categories: [],
+                                                  street_address: "", city: "Victoria", phone: ""}.to_json)
     end
     # Rows with an address are looked up once ingested.
     allow(Geocoder).to receive(:locate).and_return(GeoPoint.new(lat: 48.42, lng: -123.37))

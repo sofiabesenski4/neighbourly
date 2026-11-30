@@ -29,7 +29,7 @@ class Service < ApplicationRecord
   accepts_nested_attributes_for :address,
     reject_if: ->(fields) { fields["id"].blank? && fields.except("id").values.all?(&:blank?) }
 
-  normalizes :name, with: ->(name) { name.squish }
+  normalizes :name, with: ->(name) { name.squish.presence }
   normalizes :description, :hours, :phone, :email, :website, with: ->(value) { value.strip.presence }
   normalizes :additional_details, with: ->(details) { details || {} }, apply_to_nil: true
 
@@ -45,7 +45,8 @@ class Service < ApplicationRecord
   # services it brings in on its own.
   CHECKING_METHODS = CONFIRMATION_METHODS.except("upload").freeze
 
-  validates :name, presence: true
+  # Enrichment may still name an imported service whose row had no name.
+  validates :name, presence: true, unless: :awaiting_enrichment?
   validates :confirmation_method, inclusion: {in: CONFIRMATION_METHODS.keys}, allow_nil: true
 
   # What a confirmation vouches for. Once one of these changes, nobody has
@@ -107,6 +108,11 @@ class Service < ApplicationRecord
   def request_enrichment
     self.enrichment_requested = true
     self.enriched_at = nil
+  end
+
+  # What admin pages call it, including while enrichment hasn't named it yet.
+  def display_name
+    name.presence || "Unnamed service"
   end
 
   def category_names

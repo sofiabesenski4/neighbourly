@@ -29,7 +29,7 @@ class ServicesController < ApplicationController
     @service = Source.form_entry_source.services.build(service_params)
     @service.organization_id = current_user.organization_id unless current_user.admin?
     if @service.save
-      redirect_to @service, notice: "Service '#{@service.name}' was created."
+      redirect_to @service, notice: "Service '#{@service.display_name}' was created."
     else
       render :new, status: :unprocessable_entity
     end
@@ -42,7 +42,7 @@ class ServicesController < ApplicationController
   def update
     authorize @service
     if @service.update(service_params)
-      redirect_to @service, notice: "Service '#{@service.name}' was updated."
+      redirect_to @service, notice: "Service '#{@service.display_name}' was updated."
     else
       render :edit, status: :unprocessable_entity
     end
@@ -54,7 +54,7 @@ class ServicesController < ApplicationController
     how = params[:confirmation_method]
     if Service::CHECKING_METHODS.key?(how)
       @service.confirm!(by: current_user, method: how)
-      redirect_to @service, notice: "Service '#{@service.name}' was confirmed #{Service::CONFIRMATION_METHODS[how]}."
+      redirect_to @service, notice: "Service '#{@service.display_name}' was confirmed #{Service::CONFIRMATION_METHODS[how]}."
     else
       redirect_to @service, alert: "Choose how you confirmed the details."
     end
@@ -63,7 +63,7 @@ class ServicesController < ApplicationController
   def destroy
     authorize @service
     @service.destroy!
-    redirect_to services_path, notice: "Service '#{@service.name}' was deleted.", status: :see_other
+    redirect_to services_path, notice: "Service '#{@service.display_name}' was deleted.", status: :see_other
   end
 
   private

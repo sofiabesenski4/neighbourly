@@ -63,6 +63,14 @@ RSpec.describe Service, type: :model do
   end
 
   describe "waiting for enrichment" do
+    it "may have no name yet, since enrichment names it" do
+      waiting = source.services.create!(enrichment_requested: true)
+
+      expect(waiting).to be_awaiting_enrichment
+      expect(waiting.display_name).to eq("Unnamed service")
+      expect { waiting.update!(enriched_at: Time.current) }.to raise_error(ActiveRecord::RecordInvalid, /Name can't be blank/)
+    end
+
     it "waits again when someone asks for it again" do
       listing = service(enrichment_requested: true, enriched_at: 1.day.ago)
 
