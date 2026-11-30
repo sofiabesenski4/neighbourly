@@ -35,6 +35,26 @@ RSpec.describe ContentPipeline::Enricher do
     allow(chat).to receive(:ask) { instance_double(RubyLLM::Message, content: reply) }
   end
 
+  describe "a confirmation" do
+    let(:uploader) { User.create!(email: "uploader@example.com", password: "password123") }
+
+    it "is renewed when the blanks are filled in, still by whoever confirmed it and how" do
+      service.confirm!(by: uploader, method: "upload")
+
+      travel_to(1.day.from_now) { described_class.new(service).enrich! }
+
+      expect(service.reload).to have_attributes(hours: "Weekdays noon to 1pm", confirmed_by: uploader, confirmation_method: "upload")
+      expect(service.confirmed_at).to be_within(1.second).of(service.enriched_at)
+      expect(service.confirmed_at).to be > 12.hours.from_now
+    end
+
+    it "isn't made up for a service nobody confirmed" do
+      described_class.new(service).enrich!
+
+      expect(service.reload.confirmed_at).to be_nil
+    end
+  end
+
   it "writes the model's description, embeds it, and marks the service enriched" do
     described_class.new(service).enrich!
 

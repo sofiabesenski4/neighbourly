@@ -195,7 +195,8 @@ RSpec.describe "Sources", type: :system do
         # The row stays as uploaded. Enrichment fills in its service.
         expect(document.content).to eq("Name: Harbour Meals\nAddress: 100 Harbour St")
         service = document.service
-        expect(service).to have_attributes(enriched_description: "Harbour Meals is a local service.", enriched_at: be_present)
+        expect(service).to have_attributes(enriched_description: "Harbour Meals is a local service.", enriched_at: be_present,
+          confirmed_by: admin, confirmation_method: "upload", confirmed_at: service.enriched_at)
         # The street comes from the file, the city from enrichment, and the lookup ran after both.
         expect(service.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria")
         expect(Geocoder).to have_received(:locate).with("100 Harbour St, Victoria, BC")

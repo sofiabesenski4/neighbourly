@@ -75,6 +75,9 @@ module ContentPipeline
         address = @service.address
         address_queued_by_save = address.present? && (address.street_address_changed? || address.city_changed?)
         @service.enriched_at = Time.current
+        # Filling in blanks renews a confirmation rather than clearing it. Who
+        # confirmed it, and how, stay the same.
+        @service.confirmed_at = @service.enriched_at if @service.confirmed_at
         @service.save!
         true
       end
