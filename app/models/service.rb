@@ -12,7 +12,8 @@
 # its AI description, and a service not enriched yet through its row.
 #
 # Enrichment asks a model to fill in what a service left blank, from the
-# service's own details. A source that uses AI requests it for every row.
+# service's own details. A source that uses AI requests it for every row,
+# and whoever adds or edits a service on the site can too.
 class Service < ApplicationRecord
   include HasWebsite
 
@@ -114,8 +115,8 @@ class Service < ApplicationRecord
     enrichment_requested? && enriched_at.nil?
   end
 
-  # Asks for enrichment, as when a source starts using AI. The caller queues
-  # EnrichServiceJob once this is saved.
+  # Asks for enrichment again, as when someone adding or editing the service
+  # chooses it. The caller queues EnrichServiceJob once this is saved.
   def request_enrichment
     self.enrichment_requested = true
     self.enriched_at = nil

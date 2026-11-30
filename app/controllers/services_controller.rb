@@ -28,7 +28,9 @@ class ServicesController < ApplicationController
     # resource added through the resource form.
     @service = Source.form_entry_source.services.build(service_params)
     @service.organization_id = current_user.organization_id unless current_user.admin?
+    @service.request_enrichment if enrich?
     if @service.save
+      enrich_later
       redirect_to @service, notice: "Service '#{@service.display_name}' was created."
     else
       render :new, status: :unprocessable_entity
@@ -41,7 +43,10 @@ class ServicesController < ApplicationController
 
   def update
     authorize @service
-    if @service.update(service_params)
+    @service.assign_attributes(service_params)
+    @service.request_enrichment if enrich?
+    if @service.save
+      enrich_later
       redirect_to @service, notice: "Service '#{@service.display_name}' was updated."
     else
       render :edit, status: :unprocessable_entity
@@ -67,6 +72,16 @@ class ServicesController < ApplicationController
   end
 
   private
+
+  # Whoever adds or edits a service can ask AI to fill in what they left
+  # blank, the same as a source that uses AI.
+  def enrich?
+    params.dig(:service, :enrich) == "1"
+  end
+
+  def enrich_later
+    EnrichServiceJob.perform_later(@service) if @service.awaiting_enrichment?
+  end
 
   def set_service
     @service = Service.find(params[:id])
