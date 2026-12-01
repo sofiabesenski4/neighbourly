@@ -3,7 +3,7 @@ module ContentPipeline
   # service's own details: its fields, address, organization and additional
   # details, which for an import hold every column of the row. What the
   # service already says always wins, so the model can't overwrite a source's
-  # facts or a person's edits.
+  # facts or a person's edits. Its name is filled only when it has none.
   #
   # Facts with no field of their own, like who is eligible or how to get in,
   # go in additional details under a fixed set of names that printouts read.
@@ -25,11 +25,13 @@ module ContentPipeline
     }.freeze
 
     ADDRESS_FIELDS = %i[street_address city province postal_code].freeze
-    TEXT_FIELDS = %i[hours phone email].freeze
+    TEXT_FIELDS = %i[description hours phone email].freeze
 
     INSTRUCTIONS = <<~TEXT
       You fill in the gaps in one community service's details. People use them to find help, on printouts and in a chatbot.
       Use only facts in the given details. Never guess names, hours, eligibility, locations or contact details. Leave a field empty when the details don't say.
+      name: the name of the service, in a few words.
+      description: two to four plain sentences describing the service by name: what is offered, who it is for, and where and when.
       categories: every category from the given list that the service clearly fits, spelled exactly as listed. Leave it empty if none fit.
       street_address: where people go, such as "919 Pandora Ave", or a corner such as "Douglas St and Yates St", exactly as given.
       city, province, postal_code: of that address, exactly as given.
@@ -117,9 +119,15 @@ module ContentPipeline
     end
 
     # Blank fields only. The organization is linked only when there is none,
-    # and categories only when the service has none. The description stays as
-    # its source or a person wrote it.
+    # and categories only when the service has none. A description its source
+    # or a person wrote stays as it is.
     def fill_in(result)
+      # A nameless import falls back to its row's title, its first value. A
+      # service added on the site has no row, so a reply that doesn't name it
+      # can't be used, and the job asks again.
+      @service.name ||= result[:name] || @service.document&.title
+      raise InvalidResponse, "The model returned no name." if @service.name.nil?
+
       TEXT_FIELDS.each { |field| @service[field] = result[field] if @service[field].blank? && result[field] }
       @service.website ||= web_address(result[:website])
       fill_in_address(result.slice(*ADDRESS_FIELDS).compact)
@@ -169,7 +177,7 @@ module ContentPipeline
       parse(response.content, categories)
     end
 
-    TEXT_PROPERTIES = (%w[street_address city province postal_code hours phone email website organization] + DETAILS.keys).freeze
+    TEXT_PROPERTIES = (%w[name description street_address city province postal_code hours phone email website organization] + DETAILS.keys).freeze
 
     def schema(categories)
       category = {type: "string"}
@@ -196,6 +204,7 @@ module ContentPipeline
 
       by_name = categories.index_by(&:downcase)
       {
+        name: text_in(data["name"])&.truncate(Parsers::Csv::MAX_TITLE_LENGTH),
         categories: Array(data["categories"]).filter_map { |name| by_name[name.to_s.strip.downcase] }.uniq,
         organization: text_in(data["organization"]),
         website: text_in(data["website"]),

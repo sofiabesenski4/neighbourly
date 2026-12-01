@@ -75,7 +75,7 @@ class ReportsController < ApplicationController
     end
     return redirect_to(reports_path, alert: "This report was already handled.") unless accepted
 
-    redirect_to reports_path, notice: "Removal accepted. '#{service&.name || document.title}' has been removed from #{helpers.removal_places(document)}."
+    redirect_to reports_path, notice: "Removal accepted. '#{service&.display_name || document.title}' has been removed from #{helpers.removal_places(document)}."
   end
 
   private

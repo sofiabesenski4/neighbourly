@@ -142,7 +142,7 @@ module ContentPipeline
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
         service = document.service || back_new_service_with(document, chunk)
         @uploaded << document.id
-        return waiting_service(service)
+        return waiting_service(request_enrichment(service))
       end
 
       # A row that backs a service is kept as it was, as a record of what the
@@ -175,6 +175,26 @@ module ContentPipeline
       end
     end
 
+    # A source that started using AI after this row was imported asks for its
+    # service to be filled in, once, on behalf of whoever uploaded the row.
+    # Returns the service, or nil when it was deleted meanwhile, so the rest
+    # of the upload still goes in.
+    def request_enrichment(service)
+      return service unless @source.enrich_documents? && service
+
+      # Checked under the lock, so AI finishing, or someone asking for it,
+      # meanwhile isn't overwritten.
+      service.with_lock do
+        next if service.enrichment_requested? || service.enriched_at
+
+        service.request_enrichment(by: @confirmed_by)
+        service.save!
+      end
+      service
+    rescue ActiveRecord::RecordNotFound
+      nil
+    end
+
     def waiting_service(service)
       service if service&.awaiting_enrichment?
     end
@@ -193,6 +213,9 @@ module ContentPipeline
       service.assign_attributes(CLEARED_SERVICE_FIELDS.merge(chunk[:service]))
       service.enrichment_requested = @source.enrich_documents?
       service.enrichment_requested_by = @confirmed_by if @source.enrich_documents?
+      # AI names a service whose row had no name column. Without it, the
+      # row's title, its first value, has to do.
+      service.name ||= document.title unless service.awaiting_enrichment?
       write_service_address(service, chunk[:address] || {})
       # A service stays with its organization while the row names it by any
       # name it has had, even if another organization now uses an old one.

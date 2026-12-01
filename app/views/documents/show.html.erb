@@ -27,7 +27,7 @@
     <div class="px-5 py-4 sm:px-6">
       <dt class="text-sm font-medium text-stone-500">Backs</dt>
       <dd class="mt-2 text-sm leading-6 text-stone-900">
-        <%= link_to link.service.name, link.service, class: "admin-link" %>
+        <%= link_to link.service.display_name, link.service, class: "admin-link" %>
         <% if link.current? %>
           <span class="admin-badge ml-1 bg-sage-100 text-sage-800">Current</span>
         <% else %>

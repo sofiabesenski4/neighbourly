@@ -32,7 +32,7 @@ class Service < ApplicationRecord
   accepts_nested_attributes_for :address,
     reject_if: ->(fields) { fields["id"].blank? && fields.except("id").values.all?(&:blank?) }
 
-  normalizes :name, with: ->(name) { name.squish }
+  normalizes :name, with: ->(name) { name.squish.presence }
   normalizes :description, :hours, :phone, :email, :website, with: ->(value) { value.strip.presence }
   normalizes :additional_details, with: ->(details) { details || {} }, apply_to_nil: true
 
@@ -49,7 +49,8 @@ class Service < ApplicationRecord
   # the services form signs off what was submitted on its own.
   CHECKING_METHODS = CONFIRMATION_METHODS.except("upload", "form").freeze
 
-  validates :name, presence: true
+  # AI may still name an imported service whose row had no name.
+  validates :name, presence: true, unless: :awaiting_enrichment?
 
   # A sign-off vouches for one version of the details, so it lives on the
   # link to that version's document. A new version starts unconfirmed,
@@ -133,15 +134,17 @@ class Service < ApplicationRecord
   # so it stays the same and is searched the same. Either way, whoever
   # submitted it signs off what it says. A service a moderator removed comes
   # back with a new version of what was submitted, changed or not, since its
-  # old one was taken out of search. Returns false, with errors, when the
-  # details or the version can't be saved.
-  def submit(attributes, by:)
+  # old one was taken out of search. With enrich, AI is asked to fill in
+  # what was left blank, on behalf of whoever submitted it. Returns false,
+  # with errors, when the details or the version can't be saved.
+  def submit(attributes, by:, enrich: false)
     transaction do
       # Locking reloads the service, so a change saved since the form was
       # loaded, such as AI's, is what this submission is compared with.
       lock! if persisted?
       before = snapshot_text if persisted?
       assign_attributes(attributes)
+      request_enrichment(by: by) if enrich
       restoring = removed?
       self.removed_at = nil
       save!
@@ -159,6 +162,26 @@ class Service < ApplicationRecord
   def add_version!(via:, by: nil)
     version = Source.form_entry_source.documents.create!(title: name, content: snapshot_text, category_names: category_names)
     back_with!(version, via: via, by: by)
+  end
+
+  # Something the service names changed outside its own form, like its
+  # organization's name, so its current version no longer says what it
+  # does. A new version does, credited to whoever made the change. It keeps
+  # the sign-off on the version it replaces as it was, since nothing the
+  # sign-off vouched for changed. Returns false when the version can't be
+  # saved.
+  def restate(by:)
+    transaction do
+      lock!
+      previous = current_service_document
+      link = add_version!(via: "form", by: by)
+      link.update!(previous.attributes.slice("confirmed_at", "confirmed_by_id", "confirmation_method")) if previous&.confirmed_at
+      true
+    end
+  # A service deleted meanwhile, or linked by someone else at the same time,
+  # counts as not saved too, so the rest still get their versions.
+  rescue ActiveRecord::RecordNotSaved, ActiveRecord::RecordInvalid, ActiveRecord::RecordNotFound, ActiveRecord::RecordNotUnique
+    false
   end
 
   # What a document of the service says: its name, its details, and whether
@@ -204,6 +227,14 @@ class Service < ApplicationRecord
     enrichment_requested? && enriched_at.nil?
   end
 
+  # Asks AI to fill in its blanks, on behalf of whoever asked. The caller
+  # queues EnrichServiceJob once this is saved.
+  def request_enrichment(by: nil)
+    self.enrichment_requested = true
+    self.enriched_at = nil
+    self.enrichment_requested_by = by
+  end
+
   # A moderator removed it after a report.
   def removed?
     removed_at.present?
@@ -217,6 +248,11 @@ class Service < ApplicationRecord
       update!(removed_at: Time.current)
       document&.update_column(:embedding, nil)
     end
+  end
+
+  # What admin pages call it, including while AI hasn't named it yet.
+  def display_name
+    name.presence || "Unnamed service"
   end
 
   # Brought in by an import. An import would bring it back if it were

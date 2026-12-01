@@ -120,4 +120,60 @@ RSpec.describe "Organizations", type: :request do
       expect(Organization.exists?(organization.id)).to be(true)
     end
   end
+
+  # A service's documents say which organization offers it, so chat finds it by the name it has now.
+  describe "changing an organization its services name" do
+    let(:admin) { User.create!(email: "names-admin@example.com", password: "password123", admin: true) }
+    let(:organization) { Organization.create!(name: "Our Place Society") }
+    let!(:service) do
+      backed_service(Source.form_entry_source.services, name: "Community lunch", organization: organization,
+        document: Source.form_entry_source.documents.create!(title: "Community lunch", content: "Name: Community lunch"))
+    end
+
+    before { sign_in admin }
+
+    it "gives each service a new version under its new name, credited to whoever renamed it" do
+      patch organization_path(organization), params: {organization: {name: "Our Place"}}
+
+      expect(service.reload.document.content).to include("Offered by: Our Place")
+      expect(service.current_service_document).to have_attributes(submitted_via: "form", submitted_by: admin)
+      expect(service.documents.count).to eq(2)
+    end
+
+    it "keeps each service's sign-off as it was, since nothing it vouched for changed" do
+      service.confirm!(by: admin, method: "phone")
+
+      patch organization_path(organization), params: {organization: {name: "Our Place"}}
+
+      expect(service.reload).to have_attributes(confirmed_by: admin, confirmation_method: "phone")
+      expect(service.documents.count).to eq(2)
+    end
+
+    it "still gives the other services their versions when one can't be saved" do
+      other = backed_service(Source.form_entry_source.services, name: "Night shelter", organization: organization,
+        document: Source.form_entry_source.documents.create!(title: "Night shelter", content: "Name: Night shelter"))
+      allow_any_instance_of(Service).to receive(:lock!).and_wrap_original do |original, *arguments|
+        raise ActiveRecord::RecordNotFound if original.receiver.id == service.id
+
+        original.call(*arguments)
+      end
+
+      patch organization_path(organization), params: {organization: {name: "Our Place"}}
+
+      expect(flash[:alert]).to include("couldn't be updated for chat")
+      expect(other.reload.document.content).to include("Offered by: Our Place")
+    end
+
+    it "adds no versions when the name stays the same" do
+      expect { patch organization_path(organization), params: {organization: {description: "Drop-in centre."}} }
+        .not_to change(Document, :count)
+    end
+
+    it "gives each service a new version without it when it is deleted" do
+      delete organization_path(organization)
+
+      expect(service.reload.organization).to be_nil
+      expect(service.document.content).not_to include("Offered by")
+    end
+  end
 end

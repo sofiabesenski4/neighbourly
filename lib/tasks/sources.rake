@@ -8,7 +8,10 @@ namespace :sources do
 
   desc "Fill in services still waiting for AI, for one source or all"
   task :enrich, [:source_id] => :environment do |_t, args|
-    services = Service.where(enrichment_requested: true, enriched_at: nil)
+    # Rows imported before their source started using AI are caught up too.
+    imported_before = Service.where(enrichment_requested: false, enriched_at: nil, source: Source.where(enrich_documents: true))
+      .where(id: ServiceDocument.where(submitted_via: "import").select(:service_id))
+    services = Service.where(enrichment_requested: true, enriched_at: nil).or(imported_before)
     services = services.where(source_id: args[:source_id]) if args[:source_id]
     failed = 0
     skipped = 0
@@ -16,7 +19,9 @@ namespace :sources do
     puts "Enriching #{services.count} services"
     services.find_each do |service|
       # A queued job may have enriched the service since this batch was loaded.
-      next skipped += 1 unless service.reload.awaiting_enrichment?
+      service.reload
+      service.update!(enrichment_requested: true) unless service.enrichment_requested? || service.enriched_at
+      next skipped += 1 unless service.awaiting_enrichment?
 
       skipped += 1 unless ContentPipeline::Enricher.new(service).enrich!
     rescue RubyLLM::Error, Faraday::Error, ContentPipeline::Enricher::InvalidResponse,

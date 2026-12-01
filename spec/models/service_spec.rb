@@ -55,12 +55,29 @@ Phone: 250-555-0199"), via: "import")
   end
 
   describe "waiting for AI" do
+    it "may have no name yet, since AI names it" do
+      waiting = source.services.create!(enrichment_requested: true)
+
+      expect(waiting).to be_awaiting_enrichment
+      expect(waiting.display_name).to eq("Unnamed service")
+      expect { waiting.update!(enriched_at: Time.current) }.to raise_error(ActiveRecord::RecordInvalid, /Name can't be blank/)
+    end
+
     it "waits once a source that uses AI brings it in, until AI has filled it in" do
       listing = service(enrichment_requested: true)
       expect(listing).to be_awaiting_enrichment
 
       listing.update!(enriched_at: Time.current)
       expect(listing).not_to be_awaiting_enrichment
+    end
+
+    it "waits again when someone asks for it again, on their behalf" do
+      listing = service(enrichment_requested: true, enriched_at: 1.day.ago)
+      asker = User.create!(email: "asker@example.com", password: "password123")
+
+      listing.request_enrichment(by: asker)
+
+      expect(listing).to have_attributes(awaiting_enrichment?: true, enrichment_requested_by: asker)
     end
 
     it "isn't waiting when nobody asked" do

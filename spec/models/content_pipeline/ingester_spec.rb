@@ -153,6 +153,29 @@ RSpec.describe ContentPipeline::Ingester do
         expect(source.services).to all(be_awaiting_enrichment)
       end
 
+      it "queues enrichment for unchanged rows once the source starts using AI" do
+        source.update!(enrich_documents: false)
+        ingester.ingest(csv)
+        source.update!(enrich_documents: true)
+
+        expect { described_class.new(source).ingest(csv) }.to have_enqueued_job(EnrichServiceJob).exactly(2).times
+        expect(source.services).to all(be_awaiting_enrichment)
+      end
+
+      it "still brings in the rest of an upload when a service is deleted as AI is asked to fill it in" do
+        source.update!(enrich_documents: false)
+        ingester.ingest(csv)
+        source.update!(enrich_documents: true)
+        deleted = source.documents.find_by!(title: "Harbour Meals").service
+        allow_any_instance_of(Service).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+          Service.find_by(id: deleted.id)&.destroy! if original.receiver.id == deleted.id
+          original.call(*args, &block)
+        end
+
+        expect { described_class.new(source).ingest(csv + "Breakfast Club,9 Wharf St\n") }.to have_enqueued_job(EnrichServiceJob).exactly(2).times
+        expect(source.services.reload.map(&:name)).to contain_exactly("Northside Shelter", "Breakfast Club")
+      end
+
       it "queues no enrichment when the source did not opt in" do
         source.update!(enrich_documents: false)
 
@@ -275,6 +298,24 @@ RSpec.describe ContentPipeline::Ingester do
             "1,Harbour Meals,Harbourside Society,100 Harbour St,250-555-0101,All ages\n" \
             "2,Night Shelter,harbourside  SOCIETY,22 North Rd,,19+\n" \
             "3,Bike Repair,,5 Cook St,,\n"
+        end
+
+        context "when a row has no name column" do
+          let(:csv) { "id,Address,Ages\n1,100 Harbour St,19+\n" }
+
+          it "leaves the service for enrichment to name when the source asks for it" do
+            source.update!(enrich_documents: true)
+
+            expect { ingester.ingest(csv) }.to have_enqueued_job(EnrichServiceJob)
+            expect(Service.sole).to have_attributes(name: nil, display_name: "Unnamed service", enrichment_requested: true)
+          end
+
+          it "names the service by the row's first value when nothing will enrich it" do
+            source.update!(enrich_documents: false)
+            ingester.ingest(csv)
+
+            expect(Service.sole.name).to eq("1")
+          end
         end
 
         it "saves a service for each row, linked to its document" do
