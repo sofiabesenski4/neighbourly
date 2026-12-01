@@ -103,14 +103,43 @@ RSpec.describe Service, type: :model do
     expect(service.organization).to be_nil
   end
 
-  it "comes from at most one imported row, and outlives it" do
-    document = source.documents.create!(title: "Row 1", content: "Name: Community lunch")
-    first = service(document: document)
+  describe "its documents" do
+    let(:row) { source.documents.create!(title: "Row 1", content: "Name: Community lunch") }
 
-    expect(source.services.build(name: "Copy", document: document)).not_to be_valid
+    # A paper trail: every version is kept, but only the current one is searched.
+    it "is backed by its first document, then by each newer one, keeping the old ones out of search" do
+      created = service(document: row)
+      expect(created.service_documents.sole).to have_attributes(document: row, current: true, submitted_via: "import")
+      newer = source.documents.create!(title: "Row 1", content: "Name: Community lunch\nHours: Noon")
+      uploader = User.create!(email: "uploader@example.com", password: "password123")
 
-    document.destroy!
-    expect(first.reload.document).to be_nil
+      created.back_with!(newer, via: "import", by: uploader)
+      expect { created.back_with!(newer, via: "import") }.not_to change(ServiceDocument, :count)
+
+      expect(created.documents).to eq([row, newer])
+      expect(created.service_documents.first).to have_attributes(current: false, superseded_at: be_present)
+      expect(created.service_documents.last).to have_attributes(document: newer, current: true, submitted_by: uploader)
+      expect(row.reload).to be_superseded
+      expect(row.embedding).to be_nil
+      expect(newer.reload.embedding).to be_present
+    end
+
+    # Its documents stay as a record, but chat can't find a deleted service through them.
+    it "takes its documents out of search when it is deleted" do
+      created = service(document: row)
+
+      created.destroy!
+
+      expect(row.reload.embedding).to be_nil
+    end
+
+    it "outlives its documents" do
+      created = service(document: row)
+
+      row.destroy!
+
+      expect(created.reload.document).to be_nil
+    end
   end
 
   it "is removed with its source" do

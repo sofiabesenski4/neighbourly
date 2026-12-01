@@ -85,7 +85,8 @@ RSpec.describe "Services", type: :request do
     it "shows a service and where it came from" do
       allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
-      service.update!(document: document, phone: "250-555-0100")
+      service.back_with!(document, via: "import")
+      service.update!(phone: "250-555-0100")
 
       get service_path(service)
 
@@ -118,7 +119,7 @@ RSpec.describe "Services", type: :request do
     it "says when a moderator removed the service's row after a report" do
       allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
-      service.update!(document: document)
+      service.back_with!(document, via: "import")
 
       get service_path(service)
       expect(response.body).not_to include("Removed by a moderator")

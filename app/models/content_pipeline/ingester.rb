@@ -37,7 +37,7 @@ module ContentPipeline
 
       written = []
       rows = []
-      begin
+      one_import_at_a_time do
         chunks.each_with_index do |chunk, index|
           document = upsert_document(chunk)
           written << document if document
@@ -67,7 +67,8 @@ module ContentPipeline
     def confirm_uploaded(external_ids)
       return if @confirmed_by.nil? || external_ids.empty?
 
-      @source.services.where(document: @source.documents.where(external_id: external_ids))
+      @source.services.joins(:current_service_document)
+        .where(service_documents: {document_id: @source.documents.where(external_id: external_ids).select(:id)})
         .update_all(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
     end
 
@@ -93,13 +94,32 @@ module ContentPipeline
       end
     end
 
+    # Imports of one source run one at a time, however they were started,
+    # so two can't both add the first version of a new row, or each compare
+    # a row with a version the other is replacing. It is a database lock held
+    # outside any transaction, so each row is still saved as it goes.
+    IMPORT_LOCK = 7417
+
+    def one_import_at_a_time
+      connection = ActiveRecord::Base.connection
+      connection.select_value("SELECT pg_advisory_lock(#{IMPORT_LOCK}, #{Integer(@source.id)})")
+      yield
+    ensure
+      connection&.select_value("SELECT pg_advisory_unlock(#{IMPORT_LOCK}, #{Integer(@source.id)})")
+    end
+
     def upsert_document(chunk)
-      document = @source.documents.find_or_initialize_by(external_id: chunk[:external_id])
+      document = newest_version(chunk[:external_id]) || @source.documents.build(external_id: chunk[:external_id])
       return write_document(document, chunk) if document.new_record?
 
       # Enrichment may save this row while it is being replaced. Locking
       # reloads it, so a summary of the old row cannot survive on the new one.
       document.with_lock { write_document(document, chunk) }
+    end
+
+    # A row's newest version is the one a re-import compares with.
+    def newest_version(external_id)
+      @source.documents.where(external_id: external_id).order(:id).last
     end
 
     # Returns the document when enrichment may still be due for it, or nil
@@ -114,6 +134,11 @@ module ContentPipeline
         return document.enriched_at? ? nil : document
       end
 
+      # A row that backs a service is kept as it was, as a record of what the
+      # service said. A changed row is a new version of it. Web page chunks
+      # back no service, so they are rewritten in place.
+      previous = document if chunk[:service] && document.persisted?
+      document = @source.documents.build(external_id: chunk[:external_id]) if previous
       document.enriched_at = nil
       # The address is set again from what this row gives, which clears any
       # parts enrichment filled in for the old row.
@@ -125,18 +150,18 @@ module ContentPipeline
       # service, or a service read from an older version of the row.
       Document.transaction do
         document.save_with_category_names!(chunk[:categories] || [])
-        write_service(document, chunk)
+        write_service(document, chunk, service: previous&.service)
       end
       document
     end
 
     # The service this row describes, linked to the organization it names.
     # Like the resource, it is set again from a changed row, clearing what
-    # enrichment filled in.
-    def write_service(document, chunk)
+    # enrichment filled in, and the row's newest version backs it.
+    def write_service(document, chunk, service: document.service)
       return unless chunk[:service]
 
-      service = document.service || @source.services.build(document: document)
+      service ||= @source.services.build
       service.assign_attributes(CLEARED_SERVICE_FIELDS.merge(chunk[:service]))
       write_service_address(service, chunk[:address] || {})
       # A service stays with its organization while the row names it by any
@@ -145,6 +170,7 @@ module ContentPipeline
       service.organization = Organization.for_name(name, source: @source) unless service.organization&.goes_by?(name)
       service.categories = document.categories
       service.save!
+      service.back_with!(document, via: "import", by: @confirmed_by)
     end
 
     # The service's address is where the row says, the same as the resource's.

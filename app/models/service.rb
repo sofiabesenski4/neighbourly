@@ -4,9 +4,9 @@
 # Details with no column of their own, such as eligibility, languages or
 # intake steps, are kept in `additional_details`, so nothing a source gives is lost.
 #
-# A service keeps a record of where its details came from: the source, and the
-# imported row (Document) when there is one. A service added by an admin
-# belongs to the form entries source and has no row.
+# A service is backed by the documents its details came from: imported rows
+# and form entries. The current one is what the service says now. The ones
+# before it are kept, so there is always a record of where a detail came from.
 #
 # Printouts and their map list services. Chat searches the rows, and gives
 # each matched row's service by name and with its current details.
@@ -15,11 +15,18 @@ class Service < ApplicationRecord
 
   belongs_to :organization, optional: true
   belongs_to :source
-  belongs_to :document, optional: true
   # Who last confirmed the details were right. Removing their account keeps
   # the confirmation, without who made it.
   belongs_to :confirmed_by, class_name: "User", optional: true
   has_and_belongs_to_many :categories, -> { order(:name) }
+  # Declared first, so a deleted service's documents leave search before
+  # their links to it are gone.
+  before_destroy :withdraw_documents_from_search
+  has_many :service_documents, -> { order(:id) }, dependent: :delete_all, inverse_of: :service
+  has_many :documents, through: :service_documents
+  has_one :current_service_document, -> { where(current: true) }, class_name: "ServiceDocument", inverse_of: :service
+  # The document its details come from now.
+  has_one :document, through: :current_service_document
   # Where it is, coordinates included, lives on its address.
   has_one :address, as: :addressable, dependent: :destroy, autosave: true
   # Blank location fields add no address, but can clear one already there.
@@ -50,7 +57,7 @@ class Service < ApplicationRecord
   # as a re-import of a changed row.
   CONFIRMED_DETAILS = %w[name description hours phone email website additional_details].freeze
   before_save :forget_confirmation, if: :confirmed_details_changed?
-  validates :document_id, uniqueness: true, allow_nil: true
+  after_create :link_first_document
   validate :additional_details_is_an_object
 
   scope :alphabetical, -> { order(Arel.sql("LOWER(services.name)"), :id) }
@@ -58,10 +65,10 @@ class Service < ApplicationRecord
     where(id: Service.joins(:categories).where(categories: {id: category_ids}).select(:id))
   }
   # What printouts and chat may show. A closed service is left out, and so is
-  # one whose row a moderator removed after a report.
+  # one whose document a moderator removed after a report.
   scope :visible, -> {
     where(closed: false)
-      .where.not(id: Service.joins(document: :reports).where(reports: {status: "valid"}).select(:id))
+      .where.not(id: ServiceDocument.joins(document: :reports).where(reports: {status: "valid"}).select(:service_id))
   }
 
   # The columns the services table sorts by. Blank values go last either way.
@@ -98,6 +105,38 @@ class Service < ApplicationRecord
     categories.map(&:name)
   end
 
+  # A new service's first document, linked once the service is saved.
+  def document=(document)
+    raise ArgumentError, "A saved service takes a new document with back_with!" if persisted?
+
+    @first_document = document
+  end
+
+  # Makes this document the one the service's details come from now. The
+  # document it replaces is kept, but taken out of search, so chat never
+  # finds two versions of the service. by is who submitted it.
+  def back_with!(document, via:, by: nil)
+    transaction do
+      current = service_documents.lock.find_by(current: true)
+      next current if current&.document_id == document.id
+
+      if current
+        current.update!(current: false, superseded_at: Time.current)
+        current.document.update_column(:embedding, nil)
+      end
+      service_documents.create!(document: document, current: true, submitted_via: via, submitted_by: by)
+    end.tap do
+      association(:current_service_document).reset
+      association(:document).reset
+    end
+  end
+
+  # Brought in by an import. An import would bring it back if it were
+  # deleted, so it is closed instead.
+  def imported?
+    service_documents.any? { |link| link.submitted_via == "import" }
+  end
+
   # A GeoPoint, or nil when there is no address or its location isn't known.
   def coordinates
     address&.coordinates
@@ -116,6 +155,19 @@ class Service < ApplicationRecord
     self.confirmed_at = nil
     self.confirmed_by = nil
     self.confirmation_method = nil
+  end
+
+  # Its documents are kept as a record, but nothing they say can be found
+  # once the service is gone.
+  def withdraw_documents_from_search
+    Document.where(id: service_documents.select(:document_id)).update_all(embedding: nil)
+  end
+
+  def link_first_document
+    return unless @first_document
+
+    back_with!(@first_document, via: @first_document.source.form? ? "form" : "import")
+    @first_document = nil
   end
 
   def additional_details_is_an_object

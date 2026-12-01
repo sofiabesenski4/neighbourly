@@ -41,9 +41,10 @@ RSpec.describe GeocodeAddressJob, type: :job do
       address_attributes: {street_address: "919 Pandora Ave", city: "Victoria"})
 
     described_class.perform_now(saved)
-    described_class.perform_now(service.address)
+    # A queued job loads the address afresh.
+    described_class.perform_now(service.reload.address)
 
-    expect(service.reload.coordinates).to eq(point)
+    expect(service.coordinates).to eq(point)
     expect(Geocoder).to have_received(:locate).once
   end
 

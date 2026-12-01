@@ -188,6 +188,7 @@ RSpec.describe ContentPipeline::Ingester do
       context "when a row was already enriched" do
         let(:csv) { "id,Name,Address\n1,Harbour Meals,100 Harbour St\n" }
         let(:document) { source.documents.find_by!(external_id: "1") }
+        let(:newest) { source.documents.where(external_id: "1").order(:id).last }
 
         before do
           ingester.ingest(csv)
@@ -210,43 +211,35 @@ RSpec.describe ContentPipeline::Ingester do
         context "when the file supplies its own coordinates" do
           let(:csv) { "id,Name,Address,lat,lng\n1,Harbour Meals,100 Harbour St,48.43,-123.37\n" }
 
-          it "rewrites the row when those coordinates change" do
+          it "adds a version of the row when those coordinates change" do
             described_class.new(source).ingest(csv.sub("48.43", "48.50"))
 
-            expect(document.reload).to have_attributes(enriched_at: nil, metadata: hash_including("lat" => "48.50"))
+            expect(newest).to have_attributes(enriched_at: nil, metadata: hash_including("lat" => "48.50"))
+            expect(document.reload.metadata).to include("lat" => "48.43")
           end
         end
 
-        it "clears enrichment that lands while a changed row is being replaced" do
-          document.update!(enriched_at: nil)
-          allow(source.documents).to receive(:find_or_initialize_by).and_wrap_original do |original, **attributes|
-            original.call(**attributes).tap do |loaded|
-              Document.where(id: loaded.id).update_all(enriched_at: Time.current, content: "Summary of the old row.")
-            end
-          end
-
-          described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St"))
-
-          expect(document.reload).to have_attributes(
-            content: "id: 1\nName: Harbour Meals\nAddress: 200 Harbour St", enriched_at: nil
-          )
-        end
-
-        it "sets the address again from a changed row, clearing what enrichment filled in" do
+        it "gives the new version only the changed row's address, which waits for enrichment" do
           document.address.update_columns(city: "Victoria", lat: 48.43, lng: -123.37)
 
           expect { described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St")) }
             .not_to have_enqueued_job(GeocodeAddressJob)
 
-          expect(document.reload.address).to have_attributes(street_address: "200 Harbour St", city: nil, coordinates: nil)
+          expect(newest.address).to have_attributes(street_address: "200 Harbour St", city: nil, coordinates: nil)
         end
 
-        it "rewrites the row and clears enrichment when the row changed" do
+        # The old row stays as a record of what the service said, out of search.
+        it "keeps the row as it was, and backs its service with a new version when the row changed" do
+          service = document.service
+
           described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St"))
 
-          expect(document.reload).to have_attributes(
+          expect(newest).to have_attributes(
             title: "Harbour Meals", content: "id: 1\nName: Harbour Meals\nAddress: 200 Harbour St", enriched_at: nil
           )
+          expect(document.reload).to have_attributes(content: "Free lunches.", embedding: nil)
+          expect(service.reload.document).to eq(newest)
+          expect(service.documents).to eq([document, newest])
         end
       end
 

@@ -221,6 +221,18 @@ RSpec.describe ContentPipeline::Enricher do
     expect(document.reload).to have_attributes(enriched_at: nil, content: "Program Name: Harbour Meals\nAddress: 100 Harbour St")
   end
 
+  # Its newer version backs the service now, and the old one stays out of search.
+  it "saves nothing when a newer version replaced the row while the model was answering" do
+    service = source.services.create!(name: "Harbour Meals", document: document)
+    allow(chat).to receive(:ask) do
+      service.back_with!(source.documents.create!(title: "Harbour Meals", content: "Newer", external_id: "1"), via: "import")
+      instance_double(RubyLLM::Message, content: reply)
+    end
+
+    expect(described_class.new(document).enrich!).to be(false)
+    expect(document.reload).to have_attributes(enriched_at: nil, embedding: nil)
+  end
+
   it "saves the summary when geocoding added coordinates while the model was answering" do
     allow(chat).to receive(:ask) do
       Document.where(id: document.id).update_all(metadata: metadata.merge("lat" => 48.43, "lng" => -123.37))

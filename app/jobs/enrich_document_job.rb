@@ -23,7 +23,7 @@ class EnrichDocumentJob < ApplicationJob
   discard_on ActiveJob::DeserializationError
 
   def perform(document)
-    return if document.enriched_at? || !document.source.enrich_documents?
+    return if document.enriched_at? || !document.source.enrich_documents? || document.superseded?
 
     ContentPipeline::Enricher.new(document).enrich!
   end

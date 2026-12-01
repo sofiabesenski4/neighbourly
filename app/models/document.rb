@@ -6,8 +6,10 @@ class Document < ApplicationRecord
   has_and_belongs_to_many :categories, -> { order(:name) }
   # Saved with the resource, so an import or form edit writes both together.
   has_one :address, as: :addressable, dependent: :destroy, autosave: true
-  # The service read from this row. It outlives the row, unlinked.
-  has_one :service, dependent: :nullify
+  # The service this document backs, now or as an earlier version. The
+  # service outlives it.
+  has_one :service_document, dependent: :delete
+  has_one :service, through: :service_document
 
   has_neighbors :embedding
 
@@ -69,6 +71,12 @@ class Document < ApplicationRecord
   # compared.
   def self.same_row?(stored, row)
     stored.except(*(%w[lat lng] - row.keys)) == row
+  end
+
+  # A newer document backs its service now. It is kept as a record, but out
+  # of search.
+  def superseded?
+    service_document&.superseded_at.present?
   end
 
   # A moderator accepted a report, so the resource is kept out of search.

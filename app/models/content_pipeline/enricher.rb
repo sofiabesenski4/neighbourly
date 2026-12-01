@@ -43,8 +43,9 @@ module ContentPipeline
       saved = @document.with_lock do
         # Rows geocoded before addresses had their own table may gain
         # coordinates in metadata meanwhile. Those do not change the row, so
-        # the summary still fits it.
-        if Document.same_row?(@document.metadata, metadata) && @document.enriched_at == enriched_at
+        # the summary still fits it. A newer version may have replaced the
+        # row meanwhile, and the old one stays out of search.
+        if !@document.superseded? && Document.same_row?(@document.metadata, metadata) && @document.enriched_at == enriched_at
           @document.title = result[:title] if result[:title]
           @document.content = content
           # Moderation takes the same lock to remove a resource, so a removal
