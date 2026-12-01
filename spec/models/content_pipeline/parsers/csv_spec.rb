@@ -184,6 +184,15 @@ RSpec.describe ContentPipeline::Parsers::Csv do
         expect(chunk[:title]).to eq("Community Lunch")
       end
 
+      # Sheets of programs list the organization first, then the program it runs.
+      it "names the service by its Program column, not by the organization before it" do
+        chunks = parser.parse("Organization,Program,Website\nOur Place Society,Community Lunch,ourplace.ca\nOur Place Society,,ourplace.ca\n")
+
+        expect(chunks.first).to include(title: "Community Lunch", organization: {name: "Our Place Society"})
+        expect(chunks.first[:service]).to include(name: "Community Lunch", additional_details: {})
+        expect(chunks.last[:service][:name]).to be_nil
+      end
+
       it "keeps every other filled-in column in additional details" do
         expect(chunk[:service][:additional_details]).to eq("Ages" => "All ages")
       end

@@ -12,6 +12,10 @@ module ContentPipeline
       # match but "Filename" and "Username" do not.
       TITLE_HEADER = /(?:\A|[^a-z])(?:name|title)(?:[^a-z]|\z)/i
       MAX_TITLE_LENGTH = 120
+      # Columns that name the service itself, compared like the headers
+      # below. A sheet of programs names each one in its "Program" column,
+      # beside the organization that runs it.
+      SERVICE_NAME_HEADERS = ["program", "programme", "program name", "programme name", "service", "service name"].freeze
 
       # Column names that hold a row's address, compared after lowercasing
       # and turning anything but letters into single spaces, so "Street
@@ -145,16 +149,19 @@ module ContentPipeline
       end
 
       # The column the title came from, the title, and whether that column
-      # names the row. A row with no name or title column takes its first
-      # value as the title. "Organization Name" is who runs the service, not
-      # its name, so it is never the title.
+      # names the row. A row with no name, title or program column takes its
+      # first value as the title. "Organization Name" is who runs the service,
+      # not its name, so it is never the title.
       def title_for(fields)
-        header, value = fields.find do |name, text|
-          name.match?(TITLE_HEADER) && text.present? && !ORGANIZATION_HEADERS.include?(self.class.header_key(name))
-        end
+        header, value = fields.find { |name, text| text.present? && title_header?(name) }
         named = header.present?
         header, value = fields.find { |_name, text| text.present? } unless named
         [header, value.truncate(MAX_TITLE_LENGTH), named]
+      end
+
+      def title_header?(header)
+        key = self.class.header_key(header)
+        !ORGANIZATION_HEADERS.include?(key) && (SERVICE_NAME_HEADERS.include?(key) || header.match?(TITLE_HEADER))
       end
 
       # The service's fields from the columns that match them, and every other

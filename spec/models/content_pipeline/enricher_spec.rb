@@ -81,6 +81,24 @@ RSpec.describe ContentPipeline::Enricher do
     end
   end
 
+  # An import names a row with no program after its organization, which is
+  # who runs the service, not what it is.
+  it "names a service by its program when it is only named after its organization" do
+    service.update!(name: "harbourside society", organization: Organization.create!(name: "Harbourside Society"))
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.name).to eq("Harbour Community Meals")
+  end
+
+  it "keeps a name that is more than its organization's" do
+    service.update!(organization: Organization.create!(name: "Harbourside Society"))
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.name).to eq("Harbour Meals")
+  end
+
   it "fills in only the fields the service left blank" do
     described_class.new(service).enrich!
 
