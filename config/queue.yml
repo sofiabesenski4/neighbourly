@@ -5,13 +5,11 @@ default: &default
   workers:
     - queues: "*"
       threads: 2
-      processes: <%= ENV.fetch("JOB_CONCURRENCY", 1) %>
       polling_interval: 1
     # Never takes CSV enrichment, so a large upload cannot fill every
     # thread and leave a chat reply waiting.
     - queues: default
       threads: 1
-      processes: <%= ENV.fetch("JOB_CONCURRENCY", 1) %>
       polling_interval: 1
 
 development:

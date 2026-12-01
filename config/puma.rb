@@ -37,7 +37,12 @@ plugin :tmp_restart
 # Run Solid Queue's supervisor alongside Puma wherever jobs are queued in it,
 # so no separate worker process is needed. SOLID_QUEUE_IN_PUMA=1 turns it on
 # elsewhere, for example to try it in development.
-plugin :solid_queue if %w[staging production].include?(ENV["RAILS_ENV"]) || ENV["SOLID_QUEUE_IN_PUMA"] == "1"
+if %w[staging production].include?(ENV["RAILS_ENV"]) || ENV["SOLID_QUEUE_IN_PUMA"] == "1"
+  plugin :solid_queue
+  # Jobs run as threads in this process. Each separate job process would be
+  # another full copy of the app in memory, and the server can't spare that.
+  solid_queue_mode :async
+end
 
 # Specify the PID file. Defaults to tmp/pids/server.pid in development.
 # In other environments, only set the PID file if requested.
