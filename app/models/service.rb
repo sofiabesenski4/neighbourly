@@ -32,7 +32,7 @@ class Service < ApplicationRecord
   accepts_nested_attributes_for :address,
     reject_if: ->(fields) { fields["id"].blank? && fields.except("id").values.all?(&:blank?) }
 
-  normalizes :name, with: ->(name) { name.squish }
+  normalizes :name, with: ->(name) { name.squish.presence }
   normalizes :description, :hours, :phone, :email, :website, with: ->(value) { value.strip.presence }
   normalizes :additional_details, with: ->(details) { details || {} }, apply_to_nil: true
 
@@ -49,7 +49,8 @@ class Service < ApplicationRecord
   # the services form signs off what was submitted on its own.
   CHECKING_METHODS = CONFIRMATION_METHODS.except("upload", "form").freeze
 
-  validates :name, presence: true
+  # AI may still name an imported service whose row had no name.
+  validates :name, presence: true, unless: :awaiting_enrichment?
 
   # A sign-off vouches for one version of the details, so it lives on the
   # link to that version's document. A new version starts unconfirmed,
@@ -217,6 +218,11 @@ class Service < ApplicationRecord
       update!(removed_at: Time.current)
       document&.update_column(:embedding, nil)
     end
+  end
+
+  # What admin pages call it, including while AI hasn't named it yet.
+  def display_name
+    name.presence || "Unnamed service"
   end
 
   # Brought in by an import. An import would bring it back if it were

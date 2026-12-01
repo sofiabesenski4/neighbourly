@@ -55,6 +55,14 @@ Phone: 250-555-0199"), via: "import")
   end
 
   describe "waiting for AI" do
+    it "may have no name yet, since AI names it" do
+      waiting = source.services.create!(enrichment_requested: true)
+
+      expect(waiting).to be_awaiting_enrichment
+      expect(waiting.display_name).to eq("Unnamed service")
+      expect { waiting.update!(enriched_at: Time.current) }.to raise_error(ActiveRecord::RecordInvalid, /Name can't be blank/)
+    end
+
     it "waits once a source that uses AI brings it in, until AI has filled it in" do
       listing = service(enrichment_requested: true)
       expect(listing).to be_awaiting_enrichment

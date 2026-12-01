@@ -193,6 +193,9 @@ module ContentPipeline
       service.assign_attributes(CLEARED_SERVICE_FIELDS.merge(chunk[:service]))
       service.enrichment_requested = @source.enrich_documents?
       service.enrichment_requested_by = @confirmed_by if @source.enrich_documents?
+      # AI names a service whose row had no name column. Without it, the
+      # row's title, its first value, has to do.
+      service.name ||= document.title unless service.awaiting_enrichment?
       write_service_address(service, chunk[:address] || {})
       # A service stays with its organization while the row names it by any
       # name it has had, even if another organization now uses an old one.

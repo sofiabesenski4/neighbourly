@@ -16,7 +16,9 @@ RSpec.describe "Sources", type: :system do
     allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector)
 
     # A CSV row's service is enriched after ingestion. Reply with what it fills in.
-    stub_model_reply { {categories: [], street_address: "", city: "Victoria", phone: ""}.to_json }
+    stub_model_reply do |question|
+      {name: JSON.parse(question[/^Service: (.*)$/, 1])["name"], categories: [], street_address: "", city: "Victoria", phone: ""}.to_json
+    end
     # Rows with an address are looked up once ingested.
     allow(Geocoder).to receive(:locate).and_return(GeoPoint.new(lat: 48.42, lng: -123.37))
   end

@@ -29,7 +29,7 @@ class ServicesController < ApplicationController
     attributes = service_params
     attributes[:organization_id] = current_user.organization_id unless current_user.admin?
     if @service.submit(attributes, by: current_user)
-      redirect_to @service, notice: "Service '#{@service.name}' was created."
+      redirect_to @service, notice: "Service '#{@service.display_name}' was created."
     else
       render :new, status: :unprocessable_entity
     end
@@ -42,7 +42,7 @@ class ServicesController < ApplicationController
   def update
     authorize @service
     if @service.submit(service_params, by: current_user)
-      redirect_to @service, notice: "Service '#{@service.name}' was updated."
+      redirect_to @service, notice: "Service '#{@service.display_name}' was updated."
     else
       render :edit, status: :unprocessable_entity
     end
@@ -59,7 +59,7 @@ class ServicesController < ApplicationController
     elsif !Service::CHECKING_METHODS.key?(how)
       redirect_to @service, alert: "Choose how you confirmed the details."
     elsif @service.confirm!(by: current_user, method: how, version: params[:document_id])
-      redirect_to @service, notice: "Service '#{@service.name}' was confirmed #{Service::CONFIRMATION_METHODS[how]}."
+      redirect_to @service, notice: "Service '#{@service.display_name}' was confirmed #{Service::CONFIRMATION_METHODS[how]}."
     else
       redirect_to @service, alert: "Its details changed while you were checking them. Check the new details, then confirm again."
     end
@@ -68,7 +68,7 @@ class ServicesController < ApplicationController
   def destroy
     authorize @service
     @service.destroy!
-    redirect_to services_path, notice: "Service '#{@service.name}' was deleted.", status: :see_other
+    redirect_to services_path, notice: "Service '#{@service.display_name}' was deleted.", status: :see_other
   end
 
   private
