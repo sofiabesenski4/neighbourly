@@ -54,6 +54,20 @@ Phone: 250-555-0199"), via: "import")
     end
   end
 
+  describe "waiting for AI" do
+    it "waits once a source that uses AI brings it in, until AI has filled it in" do
+      listing = service(enrichment_requested: true)
+      expect(listing).to be_awaiting_enrichment
+
+      listing.update!(enriched_at: Time.current)
+      expect(listing).not_to be_awaiting_enrichment
+    end
+
+    it "isn't waiting when nobody asked" do
+      expect(service).not_to be_awaiting_enrichment
+    end
+  end
+
   describe "its documents" do
     let(:row) { source.documents.create!(title: "Row 1", content: "Name: Community lunch") }
 
@@ -140,11 +154,8 @@ Phone: 250-555-0199"), via: "import")
       expect(created.reload.address.street_address).to be_nil
     end
 
-    it "waits for enrichment while its row is waiting" do
-      source.update!(enrich_documents: true)
-      document = source.documents.create!(title: "Row 1", content: "Name: Community lunch")
-
-      expect { service(document: document, address_attributes: {street_address: "919 Pandora Ave"}) }
+    it "waits for enrichment while the service is waiting for it" do
+      expect { service(enrichment_requested: true, address_attributes: {street_address: "919 Pandora Ave"}) }
         .not_to have_enqueued_job(GeocodeAddressJob)
     end
 

@@ -4,8 +4,8 @@
 # Details with no column of their own, such as eligibility, languages or
 # intake steps, are kept in `additional_details`, so nothing a source gives is lost.
 #
-# A service is backed by the documents its details came from: imported rows
-# and form entries. The current one is what the service says now. The ones
+# A service is backed by the documents its details came from: imported rows,
+# form entries, and what AI filled in when someone asked it to. The current one is what the service says now. The ones
 # before it are kept, so there is always a record of where a detail came from.
 #
 # Printouts and their map list services. Chat searches the rows, and gives
@@ -15,6 +15,8 @@ class Service < ApplicationRecord
 
   belongs_to :organization, optional: true
   belongs_to :source
+  # Whoever asked AI to fill it in, credited with the version AI writes.
+  belongs_to :enrichment_requested_by, class_name: "User", optional: true
   has_and_belongs_to_many :categories, -> { order(:name) }
   # Declared first, so a deleted service's documents leave search before
   # their links to it are gone.
@@ -200,6 +202,11 @@ class Service < ApplicationRecord
       details[key.to_s.humanize] ||= ApplicationController.helpers.service_detail_text(value)
     end
     details.filter_map { |label, value| "#{label}: #{value}" if value.present? }
+  end
+
+  # Waiting for AI to fill in its blanks.
+  def awaiting_enrichment?
+    enrichment_requested? && enriched_at.nil?
   end
 
   # A moderator removed it after a report.

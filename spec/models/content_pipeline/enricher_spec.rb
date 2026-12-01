@@ -1,138 +1,142 @@
 require "rails_helper"
 
+# Enrichment reads a service's own details and fills in only what it left
+# blank. What it fills in is a new version of the service. The row the
+# service was read from is kept as it was.
 RSpec.describe ContentPipeline::Enricher do
-  let(:source) { Source.create!(name: "Drop-in Centres", source_type: "csv") }
-  let(:metadata) { {"Program Name" => "Harbour Meals", "Address" => "100 Harbour St", "Phone" => nil} }
+  include ActiveJob::TestHelper
+
+  let(:source) { Source.create!(name: "Drop-in Centres", source_type: "csv", enrich_documents: true) }
   let(:document) do
     source.documents.create!(title: "Harbour Meals", content: "Program Name: Harbour Meals\nAddress: 100 Harbour St",
-      external_id: "1", metadata: metadata)
+      external_id: "1", metadata: {"Program Name" => "Harbour Meals", "Address" => "100 Harbour St"})
   end
-  let(:reply) do
-    {title: "Harbour Meals", summary: "Free hot lunches on weekdays.", categories: ["Meals", "food banks", "Astrology"]}.to_json
+  let(:service) do
+    source.services.create!(name: "Harbour Meals", document: document, enrichment_requested: true,
+      description: "Hot lunches.", additional_details: {"Notes" => "Bring a bowl"},
+      address_attributes: {street_address: "100 Harbour St"})
   end
+  let(:answer) do
+    {categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
+     province: "BC", postal_code: "", hours: "Weekdays noon to 1pm", phone: "250-555-0100", email: "",
+     website: "harbourmeals.org", organization: "Harbourside Society", eligibility: "Anyone",
+     ages: "", languages: "English, French", intake: "Walk in", cost: "Free"}
+  end
+  let(:reply) { answer.to_json }
   let(:chat) { instance_double(RubyLLM::Chat) }
 
   before do
     Category.create!(name: "Meals")
     Category.create!(name: "Food Banks")
     Category.create!(name: "Shelters")
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
+    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.25))
     allow(RubyLLM).to receive(:chat).and_return(chat)
     allow(chat).to receive_messages(with_instructions: chat, with_schema: chat)
     allow(chat).to receive(:ask) { instance_double(RubyLLM::Message, content: reply) }
   end
 
-  it "puts the summary above the row's original lines" do
-    described_class.new(document).enrich!
+  it "marks the service enriched" do
+    described_class.new(service).enrich!
 
-    expect(document.reload.content).to eq("Free hot lunches on weekdays.\n\nProgram Name: Harbour Meals\nAddress: 100 Harbour St")
+    expect(service.reload.enriched_at).to be_present
   end
 
-  it "re-embeds the document with its new content" do
-    described_class.new(document).enrich!
+  it "backs the service with a new version of what it filled in, credited to whoever asked for AI" do
+    asker = User.create!(email: "asker@example.com", password: "password123")
+    service.update!(enrichment_requested_by: asker)
 
-    expect(ContentPipeline::Embedder).to have_received(:embed).with(/\AFree hot lunches/)
+    described_class.new(service).enrich!
+
+    link = service.reload.current_service_document
+    expect(link).to have_attributes(submitted_via: "ai", submitted_by: asker)
+    expect(link.document.source).to eq(Source.form_entry_source)
+    expect(link.document.content).to include("Hours: Weekdays noon to 1pm", "Eligibility: Anyone")
+    expect(link.document.embedding).to be_present
+    expect(document.reload).to be_superseded
+    expect(document.embedding).to be_nil
   end
 
-  it "embeds the new content once and stores that embedding" do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.25))
+  it "adds no version when it has nothing to fill in" do
+    reply.replace({categories: []}.to_json)
+    service
 
-    described_class.new(document).enrich!
-
-    expect(ContentPipeline::Embedder).to have_received(:embed).with(/\AFree hot lunches/).once
-    expect(document.reload.embedding.first).to eq(0.25)
+    expect { described_class.new(service).enrich! }.not_to change(Document, :count)
+    expect(service.reload).to have_attributes(document: document, enriched_at: be_present)
   end
 
-  it "raises the embedding service's error and leaves the document alone when embedding fails" do
-    document
-    allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::RateLimitError, "slow down")
+  describe "a sign-off" do
+    let(:uploader) { User.create!(email: "uploader@example.com", password: "password123") }
 
-    expect { described_class.new(document).enrich! }.to raise_error(RubyLLM::RateLimitError)
-    expect(document.reload.enriched_at).to be_nil
-  end
+    it "is renewed on the new version, still by whoever made it and how" do
+      service.confirm!(by: uploader, method: "upload")
 
-  it "assigns only categories that exist, matching names without regard to case" do
-    described_class.new(document).enrich!
+      travel_to(1.day.from_now) { described_class.new(service).enrich! }
 
-    expect(document.reload.category_names).to eq(["Food Banks", "Meals"])
-  end
+      expect(service.reload).to have_attributes(hours: "Weekdays noon to 1pm", confirmed_by: uploader, confirmation_method: "upload")
+      expect(service.confirmed_at).to be_within(1.second).of(service.enriched_at)
+      expect(service.confirmed_at).to be > 12.hours.from_now
+    end
 
-  it "uses the model's title and marks the document enriched" do
-    reply.replace({title: "Harbour Community Meals", summary: "Lunches.", categories: []}.to_json)
+    it "isn't made up for a service nobody confirmed" do
+      described_class.new(service).enrich!
 
-    freeze_time do
-      described_class.new(document).enrich!
-
-      expect(document.reload).to have_attributes(title: "Harbour Community Meals", enriched_at: Time.current)
+      expect(service.reload.confirmed_at).to be_nil
     end
   end
 
-  describe "filling in the address" do
-    before do
-      reply.replace({title: "Harbour Meals", summary: "Lunches.", categories: [],
-                     address: " 100 Harbour St ", city: "Victoria", phone: "250-555-0100"}.to_json)
-    end
+  it "fills in only the fields the service left blank" do
+    described_class.new(service).enrich!
 
-    def give_address(**details)
-      document.assign_address(**details)
-      document.save!
-    end
-
-    it "saves what the model found and queues the lookup" do
-      expect { described_class.new(document).enrich! }.to have_enqueued_job(GeocodeAddressJob)
-
-      expect(document.reload.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria", phone: "250-555-0100")
-    end
-
-    it "keeps what the row's columns gave and fills in only the gaps" do
-      give_address(street_address: "1 Column St")
-
-      described_class.new(document).enrich!
-
-      expect(document.reload.address).to have_attributes(street_address: "1 Column St", city: "Victoria", phone: "250-555-0100")
-    end
-
-    it "queues the lookup for an address that waited for enrichment, even when the model adds nothing" do
-      source.update!(enrich_documents: true)
-      expect { give_address(street_address: "100 Harbour St", city: "Victoria") }.not_to have_enqueued_job(GeocodeAddressJob)
-      reply.replace({title: "Harbour Meals", summary: "Lunches.", categories: [], address: "", city: "", phone: ""}.to_json)
-
-      expect { described_class.new(document).enrich! }.to have_enqueued_job(GeocodeAddressJob).once
-    end
-
-    it "saves no address when neither the row nor the model gives one" do
-      reply.replace({title: "Harbour Meals", summary: "Lunches.", categories: [], address: "", city: "", phone: ""}.to_json)
-
-      expect { described_class.new(document).enrich! }.not_to have_enqueued_job(GeocodeAddressJob)
-
-      expect(document.reload.address).to be_nil
-    end
-
-    it "does not look the address up again when the coordinates are already known" do
-      give_address(street_address: "100 Harbour St", city: "Victoria", lat: 48.43, lng: -123.37)
-
-      expect { described_class.new(document).enrich! }.not_to have_enqueued_job(GeocodeAddressJob)
-
-      expect(document.reload.coordinates).to eq(GeoPoint.new(lat: 48.43, lng: -123.37))
-    end
+    expect(service.reload).to have_attributes(
+      name: "Harbour Meals", description: "Hot lunches.", hours: "Weekdays noon to 1pm", phone: "250-555-0100",
+      email: nil, website: "https://harbourmeals.org"
+    )
+    expect(service.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria", province: "BC", postal_code: nil)
   end
 
-  it "keeps the existing title when the model gives none" do
-    reply.replace({title: " ", summary: "Lunches.", categories: []}.to_json)
+  it "fills in facts, categories that exist and the organization the model found, when the service has none" do
+    service.update!(additional_details: {"Notes" => "Bring a bowl", "Age Range" => "19+"})
 
-    described_class.new(document).enrich!
+    described_class.new(service).enrich!
 
-    expect(document.reload.title).to eq("Harbour Meals")
+    expect(service.reload.additional_details).to eq(
+      "Notes" => "Bring a bowl", "Age Range" => "19+", "eligibility" => "Anyone",
+      "languages" => "English, French", "intake" => "Walk in", "cost" => "Free"
+    )
+    expect(service.category_names).to eq(["Food Banks", "Meals"])
+    expect(service.organization).to have_attributes(name: "Harbourside Society", source: source)
   end
 
-  it "sends the row and the category list, constrained by a schema" do
-    described_class.new(document).enrich!
+  it "keeps the facts, categories and organization the service already has" do
+    ours = Organization.create!(name: "Our Place Society")
+    service.update!(organization: ours, additional_details: {"Gender" => "Women", "Intake Info" => "Call first"})
+    service.categories = [Category.find_by!(name: "Shelters")]
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.additional_details.keys).not_to include("eligibility", "intake")
+    expect(service.category_names).to eq(["Shelters"])
+    expect(service.organization).to eq(ours)
+  end
+
+  it "never rewrites the row the service was read from" do
+    service
+
+    expect { described_class.new(service).enrich! }
+      .not_to(change { document.reload.attributes.slice("title", "content", "metadata") })
+  end
+
+  it "sends the service's details and the category list, constrained by a schema" do
+    service.update!(organization: Organization.create!(name: "Our Place Society"))
+
+    described_class.new(service).enrich!
 
     expect(chat).to have_received(:ask).with(
-      %(Categories: ["Food Banks","Meals","Shelters"]\nRow: {"Program Name":"Harbour Meals","Address":"100 Harbour St"})
+      %(Categories: ["Food Banks","Meals","Shelters"]\nService: {"name":"Harbour Meals","description":"Hot lunches.",) +
+      %("address":{"street_address":"100 Harbour St"},"organization":"Our Place Society","additional_details":{"Notes":"Bring a bowl"}})
     )
     expect(chat).to have_received(:with_schema).with(
-      hash_including(schema: hash_including(properties: hash_including(categories: {type: "array", items: {type: "string", enum: ["Food Banks", "Meals", "Shelters"]}})))
+      hash_including(schema: hash_including(properties: hash_including("categories" => {type: "array", items: {type: "string", enum: ["Food Banks", "Meals", "Shelters"]}})))
     )
   end
 
@@ -140,162 +144,108 @@ RSpec.describe ContentPipeline::Enricher do
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with("ENRICHMENT_MODEL").and_return("gpt-4.1-mini")
 
-    described_class.new(document).enrich!
+    described_class.new(service).enrich!
 
     expect(RubyLLM).to have_received(:chat).with(model: "gpt-4.1-mini")
   end
 
-  it "reads JSON wrapped in a code fence" do
-    reply.replace("Here you go:\n```json\n{\"title\": \"Harbour Meals\", \"summary\": \"Lunches.\", \"categories\": []}\n```")
-
-    described_class.new(document).enrich!
-
-    expect(document.reload.content).to start_with("Lunches.\n\n")
-  end
-
-  it "finds the JSON object after prose that holds braces of its own" do
-    reply.replace("Fields used: {Program Name}. Result:\n{\"title\": \"Harbour Meals\", \"summary\": \"Lunches.\", \"categories\": []}\nDone {ok}.")
-
-    described_class.new(document).enrich!
-
-    expect(document.reload.content).to start_with("Lunches.\n\n")
-  end
-
-  it "raises InvalidResponse when the summary is not text" do
-    reply.replace({title: "Harbour Meals", summary: {text: "Lunches."}, categories: []}.to_json)
-
-    expect { described_class.new(document).enrich! }.to raise_error(described_class::InvalidResponse, /no summary/)
-  end
-
-  it "keeps the existing title when the model's title is not text" do
-    reply.replace({title: ["Harbour"], summary: "Lunches.", categories: []}.to_json)
-
-    described_class.new(document).enrich!
-
-    expect(document.reload.title).to eq("Harbour Meals")
-  end
-
-  it "saves nothing when another run enriched the row while the model was answering" do
-    allow(chat).to receive(:ask) do
-      Document.where(id: document.id).update_all(enriched_at: 1.minute.ago, content: "Earlier summary.")
-      instance_double(RubyLLM::Message, content: reply)
-    end
-
-    expect(described_class.new(document).enrich!).to be(false)
-    expect(document.reload.content).to eq("Earlier summary.")
-  end
-
-  it "keeps the resource out of search when its removal was accepted while the model was answering" do
-    allow(chat).to receive(:ask) do
-      document.reports.create!(reason: "out of date", status: "valid")
-      Document.where(id: document.id).update_all(embedding: nil)
-      instance_double(RubyLLM::Message, content: reply)
-    end
-
-    described_class.new(document).enrich!
-
-    expect(document.reload).to have_attributes(embedding: nil, enriched_at: be_present)
-    expect(document.content).to start_with("Free hot lunches on weekdays.")
-  end
-
-  it "raises InvalidResponse and leaves the document alone when the reply is not JSON" do
-    reply.replace("I cannot help with that.")
-
-    expect { described_class.new(document).enrich! }.to raise_error(described_class::InvalidResponse)
-    expect(document.reload.enriched_at).to be_nil
-  end
-
-  it "raises InvalidResponse when the reply has no summary" do
-    reply.replace({title: "Harbour Meals", summary: "", categories: []}.to_json)
-
-    expect { described_class.new(document).enrich! }.to raise_error(described_class::InvalidResponse, /no summary/)
-  end
-
-  it "saves nothing when the row changed while the model was answering" do
-    allow(chat).to receive(:ask) do
-      Document.find(document.id).update!(metadata: metadata.merge("Phone" => "250-555-0100"))
-      instance_double(RubyLLM::Message, content: reply)
-    end
-
-    expect(described_class.new(document).enrich!).to be(false)
-    expect(document.reload).to have_attributes(enriched_at: nil, content: "Program Name: Harbour Meals\nAddress: 100 Harbour St")
-  end
-
-  # Its newer version backs the service now, and the old one stays out of search.
-  it "saves nothing when a newer version replaced the row while the model was answering" do
-    service = source.services.create!(name: "Harbour Meals", document: document)
-    allow(chat).to receive(:ask) do
-      service.back_with!(source.documents.create!(title: "Harbour Meals", content: "Newer", external_id: "1"), via: "import")
-      instance_double(RubyLLM::Message, content: reply)
-    end
-
-    expect(described_class.new(document).enrich!).to be(false)
-    expect(document.reload).to have_attributes(enriched_at: nil, embedding: nil)
-  end
-
-  it "saves the summary when geocoding added coordinates while the model was answering" do
-    allow(chat).to receive(:ask) do
-      Document.where(id: document.id).update_all(metadata: metadata.merge("lat" => 48.43, "lng" => -123.37))
-      instance_double(RubyLLM::Message, content: reply)
-    end
-
-    described_class.new(document).enrich!
-
-    expect(document.reload).to have_attributes(
-      enriched_at: be_present, metadata: hash_including("lat" => 48.43, "lng" => -123.37)
-    )
-    expect(document.content).to start_with("Free hot lunches on weekdays.")
-  end
-
-  describe "the row's service" do
-    let(:service) do
-      source.services.create!(name: "Harbour Meals", document: document, address_attributes: {street_address: "100 Harbour St"})
-    end
-
-    before do
+  describe "its address" do
+    it "queues the lookup once the service has waited for enrichment" do
       service
-      reply.replace({title: "Harbour Community Meals", summary: "Free hot lunches on weekdays.", categories: ["Meals"],
-                     address: "999 Other St", city: "Victoria", phone: "250-555-0100",
-                     organization: "Harbourside Society"}.to_json)
+
+      expect { described_class.new(service).enrich! }.to have_enqueued_job(GeocodeAddressJob).with(service.address).once
     end
 
-    it "fills in what the row left blank, keeping the row's own columns" do
-      described_class.new(document).enrich!
+    it "builds an address when the service had none" do
+      service.address.destroy!
+      service.reload
 
-      expect(service.reload).to have_attributes(
-        name: "Harbour Community Meals", description: "Free hot lunches on weekdays.", phone: "250-555-0100"
-      )
-      expect(service.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria")
-      expect(service.category_names).to eq(["Meals"])
+      described_class.new(service).enrich!
+
+      expect(service.reload.address).to have_attributes(street_address: "1 Other St", city: "Victoria")
     end
 
-    it "links the organization the model found when the row named none" do
-      described_class.new(document).enrich!
+    it "keeps coordinates the import gave when it fills in a blank city or province" do
+      service.address.update_columns(lat: 48.43, lng: -123.37)
+      answer[:province] = "Alberta"
 
-      expect(service.reload.organization).to have_attributes(name: "Harbourside Society", source: source)
+      described_class.new(service).enrich!
+
+      expect(service.reload.address).to have_attributes(city: "Victoria", province: "Alberta", lat: 48.43, lng: -123.37)
     end
 
-    it "keeps the organization the row named" do
-      named = Organization.create!(name: "Our Place Society")
-      service.update!(organization: named)
+    it "doesn't look the address up again when its coordinates are known and it didn't move" do
+      service.address.update_columns(lat: 48.43, lng: -123.37)
+      answer.merge!(city: "", province: "")
 
-      described_class.new(document).enrich!
-
-      expect(service.reload.organization).to eq(named)
-      expect(Organization.count).to eq(1)
+      expect { described_class.new(service).enrich! }.not_to have_enqueued_job(GeocodeAddressJob)
     end
+  end
 
-    it "queues the service's lookup once the row has waited for enrichment" do
-      expect { described_class.new(document).enrich! }.to have_enqueued_job(GeocodeAddressJob).with(service.address)
+  it "drops a website that can't be made a web address" do
+    answer[:website] = "call us"
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.website).to be_nil
+  end
+
+  it "reads JSON wrapped in a code fence, or after prose that holds braces of its own" do
+    ["Here you go:\n```json\n{\"hours\": \"Noon\", \"categories\": []}\n```",
+      "Fields used: {hours}. Result:\n{\"hours\": \"Noon\", \"categories\": []}\nDone {ok}."].each do |wrapped|
+      service.update_columns(hours: nil, enriched_at: nil)
+      reply.replace(wrapped)
+
+      described_class.new(service.reload).enrich!
+
+      expect(service.reload.hours).to eq("Noon")
     end
+  end
 
-    it "leaves the service alone when the row changed while the model was answering" do
+  it "treats a field that isn't text as missing" do
+    reply.replace({categories: [], hours: 12, phone: ["250-555-0100"]}.to_json)
+
+    described_class.new(service).enrich!
+
+    expect(service.reload).to have_attributes(hours: nil, phone: nil, enriched_at: be_present)
+  end
+
+  it "raises InvalidResponse and leaves the service alone when the reply is not JSON" do
+    reply.replace("Sorry, I can't help.")
+
+    expect { described_class.new(service).enrich! }.to raise_error(described_class::InvalidResponse)
+    expect(service.reload.enriched_at).to be_nil
+  end
+
+  describe "while the model is answering" do
+    it "saves nothing when another run enriched the service" do
       allow(chat).to receive(:ask) do
-        Document.find(document.id).update!(metadata: metadata.merge("Phone" => "250-555-0100"))
+        Service.where(id: service.id).update_all(enriched_at: 1.minute.ago, hours: "Noon")
         instance_double(RubyLLM::Message, content: reply)
       end
 
-      expect { described_class.new(document).enrich! }.not_to(change { service.reload.attributes })
+      expect { expect(described_class.new(service).enrich!).to be(false) }.not_to have_enqueued_job(EnrichServiceJob)
+      expect(service.reload.hours).to eq("Noon")
+    end
+
+    # The answer fits the old details, so a fresh run is queued for the new ones.
+    it "saves nothing, and asks again, when the service changed" do
+      allow(chat).to receive(:ask) do
+        Service.where(id: service.id).update_all(hours: "Daily")
+        instance_double(RubyLLM::Message, content: reply)
+      end
+
+      expect { expect(described_class.new(service).enrich!).to be(false) }.to have_enqueued_job(EnrichServiceJob).with(service)
+      expect(service.reload).to have_attributes(hours: "Daily", enriched_at: nil)
+    end
+
+    it "gives up quietly when the service was deleted" do
+      allow(chat).to receive(:ask) do
+        Service.where(id: service.id).delete_all
+        instance_double(RubyLLM::Message, content: reply)
+      end
+
+      expect(described_class.new(service).enrich!).to be(false)
     end
   end
 end

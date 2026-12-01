@@ -13,9 +13,9 @@
               <%= link_to_if policy(document).show?, document.title.presence || "Untitled document", document, class: "admin-link" %>
             </p>
             <p class="mt-1 text-xs leading-5 text-stone-500">
-              <%= link.submitted_via == "form" ? "Submitted through a form" : "Imported" %>
+              <%= link.submitted_via_wording %>
               from <%= link_to_if policy(document.source).show?, document.source.name, document.source, class: "admin-link" %>
-              <%= "by #{link.submitted_by.email}" if current_user.admin? && link.submitted_by %>
+              <%= "#{link.submitted_via == "ai" ? "for" : "by"} #{link.submitted_by.email}" if current_user.admin? && link.submitted_by %>
               on <time datetime="<%= link.created_at.iso8601 %>"><%= link.created_at.strftime("%b %-d, %Y") %></time>
             </p>
           </div>

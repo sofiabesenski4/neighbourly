@@ -11,8 +11,13 @@ class ServiceDocument < ApplicationRecord
   belongs_to :confirmed_by, class_name: "User", optional: true
 
   # How the document came in: an import, uploaded or fetched from the
-  # source's URL, or a form someone submitted.
-  SUBMITTED_VIA = %w[import form].freeze
+  # source's URL, a form someone submitted, or what AI filled in for whoever
+  # asked it to.
+  SUBMITTED_VIA = %w[import form ai].freeze
+
+  def submitted_via_wording
+    {"import" => "Imported", "form" => "Submitted through a form", "ai" => "Filled in by AI"}.fetch(submitted_via)
+  end
 
   validates :submitted_via, inclusion: {in: SUBMITTED_VIA}
   validates :confirmation_method, inclusion: {in: ->(_link) { Service::CONFIRMATION_METHODS.keys }}, allow_nil: true

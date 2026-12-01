@@ -139,6 +139,15 @@ RSpec.describe Source, type: :model do
       Source.form_entry_source
       expect { Source.form_entry_source }.not_to change(Source, :count)
     end
+
+    it "returns the one made meanwhile when it finds none" do
+      made_meanwhile = Source.create!(name: "Form Entries", source_type: "form")
+      allow(Source).to receive(:find_by).and_call_original
+      allow(Source).to receive(:find_by).with(source_type: "form").and_return(nil)
+
+      expect(Source.form_entry_source).to eq(made_meanwhile)
+      expect(Source.form_sources.count).to eq(1)
+    end
   end
 
   describe "page refreshes" do

@@ -17,8 +17,8 @@
     <dd class="mt-2 text-sm leading-6 text-stone-900">
       <%= link_to @document.source.name, @document.source, class: "admin-link" %>
       <% if link %>
-        &middot; <%= link.submitted_via == "form" ? "Submitted through a form" : "Imported" %>
-        <%= "by #{link.submitted_by.email}" if link.submitted_by %>
+        &middot; <%= link.submitted_via_wording %>
+        <%= "#{link.submitted_via == "ai" ? "for" : "by"} #{link.submitted_by.email}" if link.submitted_by %>
       <% end %>
       on <time datetime="<%= @document.created_at.iso8601 %>"><%= @document.created_at.strftime("%b %-d, %Y") %></time>
     </dd>

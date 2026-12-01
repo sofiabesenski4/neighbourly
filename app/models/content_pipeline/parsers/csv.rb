@@ -5,7 +5,7 @@ module ContentPipeline
     # Parses a CSV whose columns are not known ahead of time. Each row becomes
     # one document. Every header/value pair is kept in metadata so the row can
     # be reinterpreted later, and the content is a plain "Header: value"
-    # rendering so the document is searchable before any LLM summary exists.
+    # rendering, which is what gets embedded.
     class Csv < Base
       ID_HEADER = /\Aid\z/i
       # "name" or "title" as a whole word, so "Program Name" and "job_title"
@@ -44,8 +44,7 @@ module ContentPipeline
         website: ["website", "web site", "web", "url", "site"]
       }.freeze
 
-      # One "Header: value" line per filled-in cell. Enrichment keeps these
-      # lines under the summary so exact details stay searchable.
+      # One "Header: value" line per filled-in cell.
       def self.render_fields(fields)
         fields.filter_map { |header, value| "#{header}: #{value}" if value.present? }.join("\n")
       end

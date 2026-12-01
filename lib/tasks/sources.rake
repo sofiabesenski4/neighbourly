@@ -6,24 +6,23 @@ namespace :sources do
     puts "Ingested #{count} documents from '#{source.name}'"
   end
 
-  desc "Summarize and categorize CSV documents not yet enriched, for one opted-in source or all"
+  desc "Fill in services still waiting for AI, for one source or all"
   task :enrich, [:source_id] => :environment do |_t, args|
-    sources = Source.csv_sources.where(enrich_documents: true)
-    sources = sources.where(id: args[:source_id]) if args[:source_id]
-    documents = Document.where(source: sources, enriched_at: nil)
+    services = Service.where(enrichment_requested: true, enriched_at: nil)
+    services = services.where(source_id: args[:source_id]) if args[:source_id]
     failed = 0
     skipped = 0
 
-    puts "Enriching #{documents.count} documents"
-    documents.find_each do |document|
-      # A queued job may have enriched the row since this batch was loaded.
-      next skipped += 1 if document.reload.enriched_at?
+    puts "Enriching #{services.count} services"
+    services.find_each do |service|
+      # A queued job may have enriched the service since this batch was loaded.
+      next skipped += 1 unless service.reload.awaiting_enrichment?
 
-      skipped += 1 unless ContentPipeline::Enricher.new(document).enrich!
+      skipped += 1 unless ContentPipeline::Enricher.new(service).enrich!
     rescue RubyLLM::Error, Faraday::Error, ContentPipeline::Enricher::InvalidResponse,
-      ActiveRecord::RecordNotSaved, ActiveRecord::RecordNotFound => e
+      ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved, ActiveRecord::RecordNotFound => e
       failed += 1
-      warn "Document #{document.id} was not enriched: #{e.message}"
+      warn "Service #{service.id} was not enriched: #{e.message}"
     end
     puts "Finished enriching. #{failed} failed, #{skipped} skipped because they changed or were enriched meanwhile."
   end

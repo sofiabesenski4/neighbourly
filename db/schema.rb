@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_21_000300) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_21_004559) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -133,7 +133,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000300) do
     t.bigint "source_id", null: false
     t.string "title"
     t.datetime "updated_at", null: false
-    t.datetime "enriched_at"
     t.index ["source_id", "external_id"], name: "index_documents_on_source_id_and_external_id"
     t.index ["source_id"], name: "index_documents_on_source_id"
   end
@@ -305,6 +304,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000300) do
     t.datetime "updated_at", null: false
     t.jsonb "additional_details", default: {}, null: false
     t.datetime "removed_at"
+    t.boolean "enrichment_requested", default: false, null: false
+    t.datetime "enriched_at"
+    t.bigint "enrichment_requested_by_id"
+    t.index ["enrichment_requested_by_id"], name: "index_services_on_enrichment_requested_by_id"
     t.index ["organization_id"], name: "index_services_on_organization_id"
     t.index ["source_id"], name: "index_services_on_source_id"
   end
@@ -470,6 +473,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000300) do
     t.text "ingestion_error"
     t.binary "upload_content"
     t.boolean "enrich_documents", default: false, null: false
+    t.index ["source_type"], name: "index_sources_on_one_form_entries", unique: true, where: "((source_type)::text = 'form'::text)"
   end
 
   create_table "users", force: :cascade do |t|
@@ -511,6 +515,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000300) do
   add_foreign_key "service_documents", "users", column: "submitted_by_id", on_delete: :nullify
   add_foreign_key "services", "organizations", on_delete: :nullify
   add_foreign_key "services", "sources", on_delete: :cascade
+  add_foreign_key "services", "users", column: "enrichment_requested_by_id", on_delete: :nullify
   add_foreign_key "solid_queue_batch_executions", "solid_queue_batches", column: "batch_id", on_delete: :cascade
   add_foreign_key "solid_queue_batch_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
