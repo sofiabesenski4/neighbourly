@@ -146,6 +146,12 @@ RSpec.describe RagContext do
 
         expect(rag_context.augment("Where can I find shelter?").documents).to be_empty
       end
+
+      it "leaves out a service a moderator removed" do
+        service.remove!
+
+        expect(rag_context.augment("Where can I find shelter?").documents).to be_empty
+      end
     end
 
     context "when no documents exist at all" do

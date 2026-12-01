@@ -130,6 +130,20 @@ RSpec.describe "Services", type: :request do
       expect(created.documents.count).to eq(1)
     end
 
+    # A moderator removed it after a report. Saving its form confirms it again.
+    it "brings back a removed service with a new document of what was submitted, even unchanged" do
+      service.remove!
+      get edit_service_path(service)
+      expect(response.body).to include("A moderator removed this service")
+
+      expect { patch service_path(service), params: {service: {name: "Community lunch"}} }
+        .to change(Document, :count).by(1)
+
+      expect(service.reload).not_to be_removed
+      expect(service.document.embedding).to be_present
+      expect(Service.visible).to include(service)
+    end
+
     it "shows the form again when the name is missing" do
       post services_path, params: {service: {name: ""}}
 
@@ -192,7 +206,7 @@ RSpec.describe "Services", type: :request do
       get service_path(service)
       expect(response.body).not_to include("Removed by a moderator")
 
-      document.reports.create!(reason: "out of date", status: "valid")
+      service.remove!
       get service_path(service)
       expect(response.body).to include("Removed by a moderator after a report")
     end

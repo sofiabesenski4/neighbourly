@@ -14,11 +14,9 @@ RSpec.describe CategorySearch do
     source.services.create!(name: name, categories: categories, **attributes)
   end
 
-  # A moderator accepted a report on the row the service was read from.
+  # A moderator accepted a report and removed the service.
   def removed(name, categories)
-    row = source.documents.create!(title: name, content: name)
-    row.reports.create!(reason: "out of date", status: "valid")
-    resource(name, categories, document: row)
+    resource(name, categories, document: source.documents.create!(title: name, content: name)).tap(&:remove!)
   end
 
   it "returns any selected category in name order, repeating shared resources in each section" do

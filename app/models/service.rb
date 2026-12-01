@@ -61,11 +61,8 @@ class Service < ApplicationRecord
     where(id: Service.joins(:categories).where(categories: {id: category_ids}).select(:id))
   }
   # What printouts and chat may show. A closed service is left out, and so is
-  # one whose document a moderator removed after a report.
-  scope :visible, -> {
-    where(closed: false)
-      .where.not(id: ServiceDocument.joins(document: :reports).where(reports: {status: "valid"}).select(:service_id))
-  }
+  # one a moderator removed after a report.
+  scope :visible, -> { where(closed: false, removed_at: nil) }
 
   # The columns the services table sorts by. Blank values go last either way.
   SORTS = {
@@ -127,6 +124,8 @@ class Service < ApplicationRecord
         current.update!(current: false, superseded_at: Time.current)
         current.document.update_column(:embedding, nil)
       end
+      # A removed service stays out of search until someone confirms it.
+      document.update_column(:embedding, nil) if removed?
       service_documents.create!(document: document, current: true, submitted_via: via, submitted_by: by)
     end.tap do
       association(:current_service_document).reset
@@ -138,8 +137,10 @@ class Service < ApplicationRecord
   # changes what the service says becomes a new version of it, a record of
   # who said what. Submitting the details it already has adds no version,
   # so it stays the same and is searched the same. Either way, whoever
-  # submitted it signs off what it says. Returns false, with errors, when
-  # the details or the version can't be saved.
+  # submitted it signs off what it says. A service a moderator removed comes
+  # back with a new version of what was submitted, changed or not, since its
+  # old one was taken out of search. Returns false, with errors, when the
+  # details or the version can't be saved.
   def submit(attributes, by:)
     transaction do
       # Locking reloads the service, so a change saved since the form was
@@ -147,8 +148,10 @@ class Service < ApplicationRecord
       lock! if persisted?
       before = snapshot_text if persisted?
       assign_attributes(attributes)
+      restoring = removed?
+      self.removed_at = nil
       save!
-      add_version!(via: "form", by: by) if snapshot_text != before || document.nil?
+      add_version!(via: "form", by: by) if snapshot_text != before || document.nil? || restoring
       confirm!(by: by, method: "form") if by
       true
     end
@@ -197,6 +200,21 @@ class Service < ApplicationRecord
       details[key.to_s.humanize] ||= ApplicationController.helpers.service_detail_text(value)
     end
     details.filter_map { |label, value| "#{label}: #{value}" if value.present? }
+  end
+
+  # A moderator removed it after a report.
+  def removed?
+    removed_at.present?
+  end
+
+  # A moderator takes it out of chat and off printouts after accepting a
+  # report. Its current document is taken out of search too, so nothing it
+  # says can be found until someone confirms its details through the form.
+  def remove!
+    transaction do
+      update!(removed_at: Time.current)
+      document&.update_column(:embedding, nil)
+    end
   end
 
   # Brought in by an import. An import would bring it back if it were

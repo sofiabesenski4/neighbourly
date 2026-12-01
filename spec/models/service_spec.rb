@@ -84,6 +84,21 @@ Phone: 250-555-0199"), via: "import")
       expect(row.reload.embedding).to be_nil
     end
 
+    # A moderator removed it, so nothing it says can be found until it is confirmed again.
+    it "takes its current document out of search when it is removed, and keeps a re-import's version out too" do
+      created = service(document: row)
+
+      created.remove!
+
+      expect(created).to be_removed
+      expect(Service.visible).not_to include(created)
+      expect(row.reload.embedding).to be_nil
+
+      newer = source.documents.create!(title: "Row 1", content: "Name: Community lunch\nHours: Noon")
+      created.back_with!(newer, via: "import")
+      expect(newer.reload.embedding).to be_nil
+    end
+
     it "outlives its documents" do
       created = service(document: row)
 

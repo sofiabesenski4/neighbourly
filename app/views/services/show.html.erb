@@ -52,12 +52,12 @@
       <% end %>
     </dd>
   </div>
-  <% removed = @service.document&.removal_accepted? %>
+  <% removed = @service.removed? %>
   <% if @service.closed? || removed %>
     <div class="px-5 py-4 sm:px-6">
       <dt class="text-sm font-medium text-stone-500">Status</dt>
       <dd class="mt-2 text-sm leading-6 text-stone-900">
-        <%= [("Closed" if @service.closed?), ("Removed by a moderator after a report, so it is left off printouts" if removed)].compact.join(". ") %>
+        <%= [("Closed" if @service.closed?), ("Removed by a moderator after a report, so it is out of chat and off printouts. Confirm its details through the form to bring it back" if removed)].compact.join(". ") %>
       </dd>
     </div>
   <% end %>

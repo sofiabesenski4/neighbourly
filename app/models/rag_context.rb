@@ -32,9 +32,10 @@ class RagContext
   Result = Struct.new(:instructions, :documents)
 
   def augment(content)
-    # A closed service is no help to anyone, so chat leaves its row out too.
+    # A closed or removed service is no help to anyone, so chat leaves its
+    # documents out too.
     documents = Document
-      .where.not(id: ServiceDocument.joins(:service).where(services: {closed: true}).select(:document_id))
+      .where.not(id: ServiceDocument.joins(:service).where("services.closed OR services.removed_at IS NOT NULL").select(:document_id))
       .search_by_similarity(content, limit: @limit)
       .includes(service: [:organization, :address, :categories, :source])
 

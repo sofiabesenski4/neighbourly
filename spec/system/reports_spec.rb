@@ -141,6 +141,38 @@ RSpec.describe "Reports", type: :system do
 
         expect(Document.exists?(document.id)).to be true
       end
+
+      it "asks for the removed service's details to be confirmed, and brings it back once they are" do
+        service = source.services.create!(name: "Test Shelter service", document: document)
+        Report.create!(document: document, user: regular_user, reason: "out of date")
+
+        visit reports_path
+        click_button "Accept removal"
+        expect(page).to have_content("Needs confirmation")
+        click_link "Confirm details"
+
+        expect(page).to have_content("A moderator removed this service")
+        fill_in "Hours of operation", with: "Weekdays 9am-5pm"
+        click_button "Update service"
+
+        expect(service.reload).not_to be_removed
+        expect(Service.visible).to include(service)
+        visit reports_path
+        expect(page).to have_content("Confirmed again")
+        expect(page).not_to have_link("Confirm details")
+      end
+
+      it "says when the reported version is no longer in use, and links to the current one" do
+        service = source.services.create!(name: "Test Shelter service", document: document)
+        Report.create!(document: document, user: regular_user, reason: "out of date")
+        newer = source.documents.create!(title: "Test Shelter", content: "Newer")
+        service.back_with!(newer, via: "import")
+
+        visit reports_path
+
+        expect(page).to have_content("This version is no longer in use, but its details may still be in the current one.")
+        expect(page).to have_link("Current version", href: document_path(newer))
+      end
     end
   end
 
