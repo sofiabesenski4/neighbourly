@@ -31,10 +31,8 @@ RSpec.describe ResourceAttributes do
     end
 
     it "is false when the only services that say are closed or were removed" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return([1.0] + Array.new(1535, 0.0))
       row = source.documents.create!(title: "Removed", content: "Removed")
-      row.reports.create!(reason: "out of date", status: "valid")
-      service({"ages" => "19+"}, document: row)
+      backed_service(source.services, name: "Removed drop-in", additional_details: {"ages" => "19+"}, document: row).remove!
       service({"ages" => "19+"}, closed: true)
 
       expect(described_class.any_known?("age_range")).to be(false)
@@ -56,8 +54,7 @@ RSpec.describe ResourceAttributes do
     end
   end
 
-  # What imports really save, so a change to the importer can't quietly break this. The
-  # resource form is in spec/requests/documents_spec.rb.
+  # What imports really save, so a change to the importer can't quietly break this.
   describe "a CSV import" do
     def imported_ages(header, value)
       allow_any_instance_of(ContentPipeline::Fetcher).to receive(:call).and_return("id,Name,#{header}\n1,Drop-in,#{value}\n")

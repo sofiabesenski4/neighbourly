@@ -149,11 +149,8 @@ RSpec.describe Questionnaire do
     end
 
     it "leaves out closed services and ones a moderator removed" do
-      row = source.documents.build(title: "Removed", content: "Removed")
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return([1.0] + Array.new(1535, 0.0))
-      row.save!
-      row.reports.create!(reason: "out of date", status: "valid")
-      service("Removed kitchen", meals, document: row)
+      row = source.documents.create!(title: "Removed", content: "Removed")
+      backed_service(source.services, name: "Removed kitchen", categories: [meals], document: row).remove!
       service("Closed kitchen", meals, closed: true)
       service("Open kitchen", meals)
 

@@ -42,9 +42,9 @@ order they were saved in. If that one is unclear, the ages are unknown.
 | Source | How | Read? |
 |---|---|---|
 | CSV import | Each column under its own header | Only if the header and value are in the tables above |
-| Resource form | Minimum and maximum age, saved as `age_range` with numbers | Yes |
-| Services form | It has no age field | No |
-| AI enrichment (PR #96, not merged) | Plans to add `ages`, like `19+` or `12-18` | Yes, in those formats |
+| Older resource form entries | Minimum and maximum age saved as `age_range` with numbers | Yes |
+| Current services form | No age field | No |
+| AI enrichment | Saves `ages`, for example `19+` or `12-18` | Yes, in those formats |
 
 Importing a changed row again replaces all of that service's details.
 
@@ -58,4 +58,4 @@ agreed format, so nothing reads them. The format for all of these isn't agreed w
 1. Add a method to `ResourceAttributes`, and its name to `NAMES`.
 2. Add a section here with the names and formats it reads.
 3. Check that what each source saves really is found, as `spec/models/resource_attributes_spec.rb`
-   and `spec/requests/documents_spec.rb` do for ages.
+   does for ages.
