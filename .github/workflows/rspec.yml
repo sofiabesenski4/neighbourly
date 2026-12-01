@@ -6,7 +6,15 @@ env:
 
 jobs:
   test:
+    name: test (${{ matrix.ci_node_index }})
     runs-on: ubuntu-24.04
+
+    # Knapsack hands each runner its share of the spec files.
+    strategy:
+      fail-fast: false
+      matrix:
+        ci_node_total: [4]
+        ci_node_index: [0, 1, 2, 3]
 
     services:
       postgres:
@@ -46,6 +54,7 @@ jobs:
         run: yarn install --frozen-lockfile && yarn build
 
       - name: Run JavaScript tests
+        if: matrix.ci_node_index == 0
         run: yarn test-javascript
 
       - name: Prepare headless browser tests
@@ -61,4 +70,7 @@ jobs:
         run: bin/rails tailwindcss:build
 
       - name: Run RSpec tests
-        run: bundle exec rspec
+        env:
+          CI_NODE_TOTAL: ${{ matrix.ci_node_total }}
+          CI_NODE_INDEX: ${{ matrix.ci_node_index }}
+        run: bundle exec rake knapsack:rspec

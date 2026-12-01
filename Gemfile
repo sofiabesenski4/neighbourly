@@ -95,6 +95,9 @@ gem "rqrcode_core", "~> 2.1"
 
 group :test do
   gem "pdf-reader", "~> 2.15"
+
+  # Splits spec files across parallel CI runners by recorded run time.
+  gem "knapsack", "~> 4.0"
 end
 
 gem "dotenv-rails", groups: [:development, :test]

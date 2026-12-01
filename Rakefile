@@ -4,3 +4,10 @@
 require_relative "config/application"
 
 Rails.application.load_tasks
+
+# Knapsack lives in the test group, so production has no knapsack tasks.
+begin
+  require "knapsack"
+  Knapsack.load_tasks
+rescue LoadError
+end
