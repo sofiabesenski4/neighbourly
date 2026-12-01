@@ -144,7 +144,7 @@ RSpec.describe "Administration interface", type: :system do
     page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride",
       width: 320, height: 844, deviceScaleFactor: 1, mobile: true)
 
-    [new_source_path, new_document_path, edit_user_path(member)].each do |path|
+    [new_source_path, new_service_path, edit_user_path(member)].each do |path|
       visit path
 
       expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")).to be(true)

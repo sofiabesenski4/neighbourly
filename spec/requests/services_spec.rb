@@ -9,6 +9,9 @@ RSpec.describe "Services", type: :request do
   let(:meals) { Category.create!(name: "Meals") }
   let(:service) { Source.form_entry_source.services.create!(name: "Community lunch", organization: organization) }
 
+  # A service's form submissions are documents, embedded as they are saved.
+  before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
+
   it "is closed to regular accounts" do
     sign_in user
 
@@ -73,6 +76,42 @@ RSpec.describe "Services", type: :request do
       expect(created.source).to eq(Source.form_entry_source)
       expect(created.category_names).to eq(["Meals"])
       expect(created.address).to have_attributes(street_address: "919 Pandora Ave", state: "BC", addressable: created)
+    end
+
+    # A record of who said what: each submission that changes the service is a version.
+    it "adds a version for each submission that changes the service, and none for the same details again" do
+      post services_path, params: {service: {name: "Community lunch", hours: "Noon", category_ids: [meals.id]}}
+      created = Service.last
+      expect(created.document).to have_attributes(source: Source.form_entry_source,
+        content: "Name: Community lunch\nCategories: Meals\nHours: Noon")
+      expect(created.service_documents.sole).to have_attributes(submitted_via: "form", submitted_by: admin, current: true)
+
+      expect { patch service_path(created), params: {service: {name: "Community lunch", hours: "Noon"}} }
+        .not_to change(Document, :count)
+      expect { patch service_path(created), params: {service: {hours: "Daily"}} }
+        .to change(Document, :count).by(1)
+      expect(created.reload.document.content).to include("Hours: Daily")
+    end
+
+    it "keeps the service as it was when its document can't be embedded" do
+      allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
+
+      patch service_path(service), params: {service: {hours: "Daily"}}
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include("Failed to generate embedding")
+      expect(service.reload.hours).to be_nil
+    end
+
+    # A form version belongs to Form Entries, but chat still points to where the service came from.
+    it "keeps citing an imported service's own source once it is changed through the form" do
+      source = Source.create!(name: "Victoria directory", url: "https://example.org/directory", source_type: "csv")
+      imported = source.services.create!(name: "Harbour Lunch", document: source.documents.create!(title: "Row", content: "Row"))
+
+      patch service_path(imported), params: {service: {hours: "Daily"}}
+
+      expect(imported.reload.document.source).to eq(Source.form_entry_source)
+      expect(imported.document.cited_source).to eq(source)
     end
 
     it "shows the form again when the name is missing" do

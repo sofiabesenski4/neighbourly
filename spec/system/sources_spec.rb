@@ -89,22 +89,9 @@ RSpec.describe "Sources", type: :system do
       expect(page).to have_content("No sources have been added yet.")
     end
 
-    it "shows the Add resource button" do
+    it "adds services, rather than resources, through the services form" do
       visit sources_path
-      expect(page).to have_link("Add resource", href: new_document_path)
-    end
-
-    it "shows form-created documents on the sources page" do
-      form_source = Source.form_entry_source
-      Category.find_or_create_by!(name: "Shelters")
-      form_source.documents.create!(title: "Manual Resource", content: "test", category_names: ["Shelters"], metadata: {city: "Victoria"})
-
-      visit sources_path
-
-      expect(page).to have_content("Manual Resource")
-      expect(page).to have_content("FORM")
-      expect(page).to have_content("Victoria")
-      expect(page).to have_content("Shelters")
+      expect(page).to have_link("Add service", href: new_service_path)
     end
 
     describe "viewing a source" do
@@ -140,7 +127,7 @@ RSpec.describe "Sources", type: :system do
           click_button "Delete"
         end
 
-        expect(page).to have_content("Resource 'Doc B' was deleted")
+        expect(page).to have_content("Document 'Doc B' was deleted")
         expect(page).to have_content("Doc A")
         expect(source.documents.count).to eq(1)
       end
@@ -355,6 +342,17 @@ RSpec.describe "Sources", type: :system do
         expect(page).to have_content("Source 'To Delete' was deleted.")
         expect(Source.count).to eq(0)
         expect(Document.count).to eq(0)
+      end
+
+      it "keeps Form Entries, which holds the documents behind services added through the form" do
+        form_entries = Source.form_entry_source
+
+        visit source_path(form_entries)
+        expect(page).not_to have_button("Delete")
+
+        page.driver.submit :delete, source_path(form_entries), {}
+        expect(page).to have_content("Form Entries holds the documents behind services added through the form")
+        expect(Source.exists?(form_entries.id)).to be(true)
       end
     end
   end

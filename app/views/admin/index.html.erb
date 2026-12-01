@@ -1,7 +1,7 @@
 <% content_for :title, "Admin console" %>
 <% content_for :admin_actions do %>
   <%= link_to "Upload source", new_source_path, class: "admin-button-secondary" %>
-  <%= link_to "Add resource", new_document_path, class: "admin-button-primary" %>
+  <%= link_to "Add service", new_service_path, class: "admin-button-primary" %>
 <% end %>
 
 <%= render "admin/page_header", title: "Admin console", description: "Manage the accounts, resources, and reports that keep community support useful." %>

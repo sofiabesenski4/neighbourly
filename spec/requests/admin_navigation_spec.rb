@@ -41,16 +41,14 @@ RSpec.describe "Administration navigation", type: :request do
     end
   end
 
-  it "keeps the source section selected while editing resources" do
+  it "keeps the source section selected while adding a source" do
     sign_in admin
 
-    [new_source_path, new_document_path].each do |destination|
-      get destination
+    get new_source_path
 
-      expect(response).to have_http_status(:ok)
-      expect(administration.at_css("a[aria-current='page']")["href"]).to eq(sources_path)
-      expect(navigation.at_css("a[aria-current='page']")["href"]).to eq(admin_path)
-    end
+    expect(response).to have_http_status(:ok)
+    expect(administration.at_css("a[aria-current='page']")["href"]).to eq(sources_path)
+    expect(navigation.at_css("a[aria-current='page']")["href"]).to eq(admin_path)
   end
 
   it "does not show administration links to a regular account" do

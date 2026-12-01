@@ -131,6 +131,69 @@ class Service < ApplicationRecord
     end
   end
 
+  # Saves details submitted through the services form. A submission that
+  # changes what the service says becomes a new version of it, a record of
+  # who said what. Submitting the details it already has adds no version,
+  # so it stays the same and is searched the same. Returns false, with
+  # errors, when the details or the version can't be saved.
+  def submit(attributes, by:)
+    transaction do
+      # Locking reloads the service, so a change saved since the form was
+      # loaded, such as AI's, is what this submission is compared with.
+      lock! if persisted?
+      before = snapshot_text if persisted?
+      assign_attributes(attributes)
+      save!
+      add_version!(via: "form", by: by) if snapshot_text != before || document.nil?
+      true
+    end
+  rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved => e
+    errors.merge!(e.record.errors) unless e.record == self
+    false
+  end
+
+  # Writes what the service says now as a document in Form Entries, and
+  # makes it the current version, credited to by.
+  def add_version!(via:, by: nil)
+    version = Source.form_entry_source.documents.create!(title: name, content: snapshot_text, category_names: category_names)
+    back_with!(version, via: via, by: by)
+  end
+
+  # What a document of the service says: its name, its details, and whether
+  # it is closed, so the same details always read the same and are embedded
+  # the same.
+  def snapshot_text
+    [("Name: #{name}" if name), *detail_lines, ("Closed: Yes" if closed?)].compact.join("\n")
+  end
+
+  # Its details as "Label: value" lines, as its documents and chat read them,
+  # in a fixed order.
+  def detail_lines
+    details = {
+      "Offered by" => organization&.name,
+      "Description" => description,
+      "Categories" => category_names.join(", "),
+      "Address" => address&.one_line,
+      "Phone" => phone,
+      "Email" => email,
+      "Website" => website,
+      "Hours" => hours
+    }
+    additional_details.sort_by { |key, _value| key.to_s }.each do |key, value|
+      # The interface shows the source link, and the model must not write one.
+      next if ContentPipeline::Parsers::Csv.header_key(key.to_s) == "source url"
+      # false is a real answer, like "referral required: no".
+      next if value.blank? && value != false
+      # A second column for a field, like "Schedule" beside "Hours", holds the
+      # row as imported, not the current value. The service's own field wins,
+      # even when someone has emptied it.
+      next if ContentPipeline::Parsers::Csv.field_header?(key)
+
+      details[key.to_s.humanize] ||= ApplicationController.helpers.service_detail_text(value)
+    end
+    details.filter_map { |label, value| "#{label}: #{value}" if value.present? }
+  end
+
   # Brought in by an import. An import would bring it back if it were
   # deleted, so it is closed instead.
   def imported?

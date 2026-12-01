@@ -73,6 +73,13 @@ class Document < ApplicationRecord
     stored.except(*(%w[lat lng] - row.keys)) == row
   end
 
+  # The source a citation of it names. A version written through the form
+  # belongs to Form Entries, but it is about its service, whose own source
+  # is where people can check it.
+  def cited_source
+    service&.source || source
+  end
+
   # A newer document backs its service now. It is kept as a record, but out
   # of search.
   def superseded?

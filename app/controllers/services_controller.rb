@@ -24,11 +24,11 @@ class ServicesController < ApplicationController
 
   def create
     authorize Service
-    # The person adding it is the source of a service added here, like a
-    # resource added through the resource form.
-    @service = Source.form_entry_source.services.build(service_params)
-    @service.organization_id = current_user.organization_id unless current_user.admin?
-    if @service.save
+    # The person adding it is the source of a service added here.
+    @service = Source.form_entry_source.services.build
+    attributes = service_params
+    attributes[:organization_id] = current_user.organization_id unless current_user.admin?
+    if @service.submit(attributes, by: current_user)
       redirect_to @service, notice: "Service '#{@service.name}' was created."
     else
       render :new, status: :unprocessable_entity
@@ -41,7 +41,7 @@ class ServicesController < ApplicationController
 
   def update
     authorize @service
-    if @service.update(service_params)
+    if @service.submit(service_params, by: current_user)
       redirect_to @service, notice: "Service '#{@service.name}' was updated."
     else
       render :edit, status: :unprocessable_entity
