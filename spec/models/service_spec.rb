@@ -121,6 +121,12 @@ Phone: 250-555-0199"), via: "import")
       expect(created.snapshot_text).not_to include("Old Society")
     end
 
+    it "names no organization from a column that only reads like its own field" do
+      created = service(additional_details: {"offered_by_id" => "Old Society"})
+
+      expect(created.snapshot_text).not_to include("Old Society")
+    end
+
     it "outlives its documents" do
       created = service(document: row)
 

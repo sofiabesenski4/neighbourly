@@ -188,10 +188,13 @@ class Service < ApplicationRecord
       next if value.blank? && value != false
       # A second column for a field, like "Schedule" beside "Hours", holds the
       # row as imported, not the current value. The service's own field wins,
-      # even when someone has emptied it.
+      # even when someone has emptied it. That holds for a column that only
+      # reads like one of its fields, like "offered_by_id".
       next if ContentPipeline::Parsers::Csv.field_header?(key)
+      label = key.to_s.humanize
+      next if details.key?(label)
 
-      details[key.to_s.humanize] ||= ApplicationController.helpers.service_detail_text(value)
+      details[label] = ApplicationController.helpers.service_detail_text(value)
     end
     details.filter_map { |label, value| "#{label}: #{value}" if value.present? }
   end
