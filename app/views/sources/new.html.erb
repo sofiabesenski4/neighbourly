@@ -33,7 +33,7 @@
         <%= form.check_box :enrich_documents, class: "admin-checkbox", aria: { describedby: "source_enrich_hint" } %>
         <%= form.label :enrich_documents, "Fill in each row's service with AI (CSV only)", class: "admin-label flex min-h-11 items-center" %>
       </div>
-      <p id="source_enrich_hint" class="ml-7 text-sm leading-6 text-stone-500">Optional. An AI model fills in what each row's service leaves blank, such as its name, categories, eligibility and intake, as a new version of the service. Each row costs one model call.</p>
+      <p id="source_enrich_hint" class="ml-7 text-sm leading-6 text-stone-500">Optional. An AI model fills in what each row's service leaves blank, such as its name, description, categories, eligibility and intake, as a new version of the service. Each row costs one model call.</p>
     </div>
 
     <div class="space-y-2">

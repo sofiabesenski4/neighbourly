@@ -17,7 +17,7 @@ RSpec.describe ContentPipeline::Enricher do
       address_attributes: {street_address: "100 Harbour St"})
   end
   let(:answer) do
-    {name: "Harbour Community Meals", categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
+    {name: "Harbour Community Meals", description: "Harbour Meals serves free hot lunches on weekdays.", categories: ["Meals", "food banks", "Astrology"], street_address: "1 Other St", city: "Victoria",
      province: "BC", postal_code: "", hours: "Weekdays noon to 1pm", phone: "250-555-0100", email: "",
      website: "harbourmeals.org", organization: "Harbourside Society", eligibility: "Anyone",
      ages: "", languages: "English, French", intake: "Walk in", cost: "Free"}
@@ -97,6 +97,15 @@ RSpec.describe ContentPipeline::Enricher do
     described_class.new(service).enrich!
 
     expect(service.reload.name).to eq("Harbour Community Meals")
+  end
+
+  it "writes a description when the service has none" do
+    service.update!(description: nil)
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.description).to eq("Harbour Meals serves free hot lunches on weekdays.")
+    expect(service.document.content).to include("Description: Harbour Meals serves free hot lunches on weekdays.")
   end
 
   it "fills in facts, categories that exist and the organization the model found, when the service has none" do

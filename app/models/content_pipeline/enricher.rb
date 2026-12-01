@@ -25,12 +25,13 @@ module ContentPipeline
     }.freeze
 
     ADDRESS_FIELDS = %i[street_address city province postal_code].freeze
-    TEXT_FIELDS = %i[hours phone email].freeze
+    TEXT_FIELDS = %i[description hours phone email].freeze
 
     INSTRUCTIONS = <<~TEXT
       You fill in the gaps in one community service's details. People use them to find help, on printouts and in a chatbot.
       Use only facts in the given details. Never guess names, hours, eligibility, locations or contact details. Leave a field empty when the details don't say.
       name: the name of the service, in a few words.
+      description: two to four plain sentences describing the service by name: what is offered, who it is for, and where and when.
       categories: every category from the given list that the service clearly fits, spelled exactly as listed. Leave it empty if none fit.
       street_address: where people go, such as "919 Pandora Ave", or a corner such as "Douglas St and Yates St", exactly as given.
       city, province, postal_code: of that address, exactly as given.
@@ -118,8 +119,8 @@ module ContentPipeline
     end
 
     # Blank fields only. The organization is linked only when there is none,
-    # and categories only when the service has none. The description stays as
-    # its source or a person wrote it.
+    # and categories only when the service has none. A description its source
+    # or a person wrote stays as it is.
     def fill_in(result)
       # A nameless import falls back to its row's title, its first value. A
       # service added on the site has no row, so a reply that doesn't name it
@@ -176,7 +177,7 @@ module ContentPipeline
       parse(response.content, categories)
     end
 
-    TEXT_PROPERTIES = (%w[name street_address city province postal_code hours phone email website organization] + DETAILS.keys).freeze
+    TEXT_PROPERTIES = (%w[name description street_address city province postal_code hours phone email website organization] + DETAILS.keys).freeze
 
     def schema(categories)
       category = {type: "string"}
