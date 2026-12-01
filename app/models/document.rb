@@ -6,8 +6,10 @@ class Document < ApplicationRecord
   has_and_belongs_to_many :categories, -> { order(:name) }
   # Saved with the resource, so an import or form edit writes both together.
   has_one :address, as: :addressable, dependent: :destroy, autosave: true
-  # The service read from this row. It outlives the row, unlinked.
-  has_one :service, dependent: :nullify
+  # The service this document backs, now or as an earlier version. The
+  # service outlives it.
+  has_one :service_document, dependent: :delete
+  has_one :service, through: :service_document
 
   has_neighbors :embedding
 
@@ -57,12 +59,6 @@ class Document < ApplicationRecord
     location.coordinates
   end
 
-  # Enrichment finds the row's address, so geocoding waits for it rather than
-  # looking up whatever the row's columns happen to give.
-  def awaiting_enrichment?
-    enriched_at.nil? && source.enrich_documents?
-  end
-
   # Resources geocoded before addresses had their own table have lat and lng
   # in their metadata. Those are not part of the row as uploaded, so they do
   # not make it look changed. Coordinates the row itself supplied are still
@@ -71,9 +67,17 @@ class Document < ApplicationRecord
     stored.except(*(%w[lat lng] - row.keys)) == row
   end
 
-  # A moderator accepted a report, so the resource is kept out of search.
-  def removal_accepted?
-    reports.where(status: "valid").exists?
+  # The source a citation of it names. A version written through the form
+  # belongs to Form Entries, but it is about its service, whose own source
+  # is where people can check it.
+  def cited_source
+    service&.source || source
+  end
+
+  # A newer document backs its service now. It is kept as a record, but out
+  # of search.
+  def superseded?
+    service_document&.superseded_at.present?
   end
 
   def save_with_category_names(names)

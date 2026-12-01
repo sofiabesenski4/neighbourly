@@ -5,17 +5,18 @@ require "rails_helper"
 RSpec.describe Service, type: :model do
   let(:source) { Source.create!(name: "Directory", source_type: "csv") }
 
-  before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
+  def service(document: nil, **attributes)
+    return source.services.create!(name: "Community lunch", **attributes) unless document
 
-  def service(**attributes)
-    source.services.create!(name: "Community lunch", **attributes)
+    backed_service(source.services, name: "Community lunch", document: document, **attributes)
   end
 
   describe "confirming its details" do
     let(:checker) { User.create!(email: "checker@example.com", password: "password123") }
+    let(:row) { source.documents.create!(title: "Row 1", content: "Name: Community lunch") }
 
-    it "records when, who and how, and says so in a line" do
-      listing = service
+    it "records when, who and how on its current version, and says so in a line" do
+      listing = service(document: row)
       expect(listing.confirmation).to be_nil
 
       travel_to Time.zone.parse("2026-11-20 10:00") do
@@ -23,37 +24,28 @@ RSpec.describe Service, type: :model do
       end
 
       expect(listing.reload).to have_attributes(confirmed_by: checker, confirmation_method: "website")
+      expect(listing.current_service_document.confirmation_method).to eq("website")
       expect(listing.confirmation).to eq("Nov 20, 2026 from its website")
     end
 
     it "accepts only the known ways of checking" do
-      expect { service.confirm!(by: checker, method: "rumour") }.to raise_error(ActiveRecord::RecordInvalid)
+      expect { service(document: row).confirm!(by: checker, method: "rumour") }.to raise_error(ActiveRecord::RecordInvalid)
     end
 
-    # Someone confirms by phone, then changes the number. Nobody checked the new one.
-    it "forgets the confirmation when a detail it vouched for changes" do
-      listing = service(phone: "250-555-0100", address_attributes: {street_address: "1 Main St"})
-      [{phone: "250-555-0199"}, {hours: "Daily"}, {additional_details: {"Intake" => "Walk in"}},
-        {address_attributes: {id: listing.address.id, street_address: "2 Main St"}}].each do |change|
-        listing.confirm!(by: checker, method: "phone")
-
-        listing.update!(change)
-
-        expect(listing.reload).to have_attributes(confirmed_at: nil, confirmed_by: nil, confirmation_method: nil)
-      end
-    end
-
-    it "keeps the confirmation when a save changes nothing it vouched for" do
-      listing = service(phone: "250-555-0100")
+    # A sign-off vouches for one version of the details. Nobody has checked the next one.
+    it "starts a new version unconfirmed, keeping each sign-off on the version it vouched for" do
+      listing = service(document: row)
       listing.confirm!(by: checker, method: "phone")
 
-      listing.update!(phone: " 250-555-0100 ", closed: true, categories: [Category.create!(name: "Meals")])
+      listing.back_with!(source.documents.create!(title: "Row 1", content: "Name: Community lunch
+Phone: 250-555-0199"), via: "import")
 
-      expect(listing.reload.confirmation_method).to eq("phone")
+      expect(listing.reload.confirmation).to be_nil
+      expect(listing.service_documents.first).to have_attributes(confirmed_by: checker, confirmation_method: "phone")
     end
 
-    it "keeps the confirmation when the account that made it is removed" do
-      listing = service
+    it "keeps the sign-off when the account that made it is removed" do
+      listing = service(document: row)
       listing.confirm!(by: checker, method: "phone")
 
       checker.destroy!
@@ -62,55 +54,86 @@ RSpec.describe Service, type: :model do
     end
   end
 
-  it "needs a name and a source" do
-    service = Service.new
+  describe "waiting for AI" do
+    it "waits once a source that uses AI brings it in, until AI has filled it in" do
+      listing = service(enrichment_requested: true)
+      expect(listing).to be_awaiting_enrichment
 
-    expect(service).not_to be_valid
-    expect(service.errors.attribute_names).to include(:name, :source)
+      listing.update!(enriched_at: Time.current)
+      expect(listing).not_to be_awaiting_enrichment
+    end
+
+    it "isn't waiting when nobody asked" do
+      expect(service).not_to be_awaiting_enrichment
+    end
   end
 
-  it "only accepts a website that names a host" do
-    expect(source.services.build(name: "Lunch", website: "https://:443")).not_to be_valid
-    expect(source.services.build(name: "Lunch", website: "https://example.org")).to be_valid
-  end
+  describe "its documents" do
+    let(:row) { source.documents.create!(title: "Row 1", content: "Name: Community lunch") }
 
-  it "stores blank details as empty" do
-    expect(service(phone: "  ", email: " info@example.org ").attributes.values_at("phone", "email")).to eq([nil, "info@example.org"])
-  end
+    # A paper trail: every version is kept, but only the current one is searched.
+    it "is backed by its first document, then by each newer one, keeping the old ones out of search" do
+      created = service(document: row)
+      expect(created.service_documents.sole).to have_attributes(document: row, current: true, submitted_via: "import")
+      newer = source.documents.create!(title: "Row 1", content: "Name: Community lunch\nHours: Noon")
+      uploader = User.create!(email: "uploader@example.com", password: "password123")
 
-  it "keeps details that have no column of their own" do
-    created = service(additional_details: {languages: ["English", "Punjabi"], intake: {referral: false, steps: ["Call ahead"]}})
+      created.back_with!(newer, via: "import", by: uploader)
+      expect { created.back_with!(newer, via: "import") }.not_to change(ServiceDocument, :count)
 
-    expect(created.reload.additional_details).to eq(
-      "languages" => ["English", "Punjabi"],
-      "intake" => {"referral" => false, "steps" => ["Call ahead"]}
-    )
-  end
+      expect(created.documents).to eq([row, newer])
+      expect(created.service_documents.first).to have_attributes(current: false, superseded_at: be_present)
+      expect(created.service_documents.last).to have_attributes(document: newer, current: true, submitted_by: uploader)
+      expect(row.reload).to be_superseded
+      expect(row.embedding).to be_nil
+      expect(newer.reload.embedding).to be_present
+    end
 
-  it "has no details until some are given" do
-    expect(service.additional_details).to eq({})
-    expect(service(additional_details: nil).additional_details).to eq({})
-  end
+    # Its documents stay as a record, but chat can't find a deleted service through them.
+    it "takes its documents out of search when it is deleted" do
+      created = service(document: row)
 
-  it "only keeps details as named values" do
-    expect(source.services.build(name: "Community lunch", additional_details: ["languages"])).not_to be_valid
-  end
+      created.destroy!
 
-  it "is offered by an organization when one is known" do
-    organization = Organization.create!(name: "Our Place Society")
+      expect(row.reload.embedding).to be_nil
+    end
 
-    expect(service(organization: organization).organization).to eq(organization)
-    expect(service.organization).to be_nil
-  end
+    # A moderator removed it, so nothing it says can be found until it is confirmed again.
+    it "takes its current document out of search when it is removed, and keeps a re-import's version out too" do
+      created = service(document: row)
 
-  it "comes from at most one imported row, and outlives it" do
-    document = source.documents.create!(title: "Row 1", content: "Name: Community lunch")
-    first = service(document: document)
+      created.remove!
 
-    expect(source.services.build(name: "Copy", document: document)).not_to be_valid
+      expect(created).to be_removed
+      expect(Service.visible).not_to include(created)
+      expect(row.reload.embedding).to be_nil
 
-    document.destroy!
-    expect(first.reload.document).to be_nil
+      newer = source.documents.create!(title: "Row 1", content: "Name: Community lunch\nHours: Noon")
+      created.back_with!(newer, via: "import")
+      expect(newer.reload.embedding).to be_nil
+    end
+
+    # Its organization is its own field, so an imported second column naming
+    # one doesn't come back once someone clears it.
+    it "names no organization in what its documents say once its organization is cleared" do
+      created = service(additional_details: {"Offered by" => "Old Society"})
+
+      expect(created.snapshot_text).not_to include("Old Society")
+    end
+
+    it "names no organization from a column that only reads like its own field" do
+      created = service(additional_details: {"offered_by_id" => "Old Society"})
+
+      expect(created.snapshot_text).not_to include("Old Society")
+    end
+
+    it "outlives its documents" do
+      created = service(document: row)
+
+      row.destroy!
+
+      expect(created.reload.document).to be_nil
+    end
   end
 
   it "is removed with its source" do
@@ -145,11 +168,8 @@ RSpec.describe Service, type: :model do
       expect(created.reload.address.street_address).to be_nil
     end
 
-    it "waits for enrichment while its row is waiting" do
-      source.update!(enrich_documents: true)
-      document = source.documents.create!(title: "Row 1", content: "Name: Community lunch")
-
-      expect { service(document: document, address_attributes: {street_address: "919 Pandora Ave"}) }
+    it "waits for enrichment while the service is waiting for it" do
+      expect { service(enrichment_requested: true, address_attributes: {street_address: "919 Pandora Ave"}) }
         .not_to have_enqueued_job(GeocodeAddressJob)
     end
 

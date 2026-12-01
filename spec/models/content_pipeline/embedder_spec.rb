@@ -1,6 +1,6 @@
 require "rails_helper"
 
-RSpec.describe ContentPipeline::Embedder do
+RSpec.describe ContentPipeline::Embedder, :real_embedder do
   let(:embedder) { described_class.new }
   let(:fake_vector) { Array.new(1536, 0.5) }
 

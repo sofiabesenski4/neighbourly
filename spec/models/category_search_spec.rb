@@ -10,15 +10,15 @@ RSpec.describe CategorySearch do
     allow(ContentPipeline::Embedder).to receive(:embed).and_return([1.0] + Array.new(1535, 0.0))
   end
 
-  def resource(name, categories, **attributes)
-    source.services.create!(name: name, categories: categories, **attributes)
+  def resource(name, categories, document: nil, **attributes)
+    return source.services.create!(name: name, categories: categories, **attributes) unless document
+
+    backed_service(source.services, name: name, categories: categories, document: document, **attributes)
   end
 
-  # A moderator accepted a report on the row the service was read from.
+  # A moderator accepted a report and removed the service.
   def removed(name, categories)
-    row = source.documents.create!(title: name, content: name)
-    row.reports.create!(reason: "out of date", status: "valid")
-    resource(name, categories, document: row)
+    resource(name, categories, document: source.documents.create!(title: name, content: name)).tap(&:remove!)
   end
 
   it "returns any selected category in name order, repeating shared resources in each section" do

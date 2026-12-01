@@ -7,7 +7,12 @@ RSpec.describe "Services", type: :request do
   let(:user) { User.create!(email: "services-member@example.com", password: "password123") }
   let(:organization) { Organization.create!(name: "Our Place Society") }
   let(:meals) { Category.create!(name: "Meals") }
-  let(:service) { Source.form_entry_source.services.create!(name: "Community lunch", organization: organization) }
+  let(:service) do
+    backed_service(Source.form_entry_source.services, name: "Community lunch", organization: organization,
+      document: Source.form_entry_source.documents.create!(title: "Community lunch", content: "Name: Community lunch"))
+  end
+
+  # A service's form submissions are documents, embedded as they are saved.
 
   it "is closed to regular accounts" do
     sign_in user
@@ -75,6 +80,69 @@ RSpec.describe "Services", type: :request do
       expect(created.address).to have_attributes(street_address: "919 Pandora Ave", state: "BC", addressable: created)
     end
 
+    # A record of who said what: each submission that changes the service is a version.
+    it "adds a version for each submission that changes the service, and none for the same details again" do
+      post services_path, params: {service: {name: "Community lunch", hours: "Noon", category_ids: [meals.id]}}
+      created = Service.last
+      expect(created.document).to have_attributes(source: Source.form_entry_source,
+        content: "Name: Community lunch\nCategories: Meals\nHours: Noon")
+      expect(created.service_documents.sole).to have_attributes(submitted_via: "form", submitted_by: admin, current: true)
+
+      expect { patch service_path(created), params: {service: {name: "Community lunch", hours: "Noon"}} }
+        .not_to change(Document, :count)
+      expect { patch service_path(created), params: {service: {hours: "Daily"}} }
+        .to change(Document, :count).by(1)
+      expect(created.reload.document.content).to include("Hours: Daily")
+    end
+
+    it "keeps the service as it was when its document can't be embedded" do
+      service
+      allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
+
+      patch service_path(service), params: {service: {hours: "Daily"}}
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to include("Failed to generate embedding")
+      expect(service.reload.hours).to be_nil
+    end
+
+    # A form version belongs to Form Entries, but chat still points to where the service came from.
+    it "keeps citing an imported service's own source once it is changed through the form" do
+      source = Source.create!(name: "Victoria directory", url: "https://example.org/directory", source_type: "csv")
+      imported = backed_service(source.services, name: "Harbour Lunch", document: source.documents.create!(title: "Row", content: "Row"))
+
+      patch service_path(imported), params: {service: {hours: "Daily"}}
+
+      expect(imported.reload.document.source).to eq(Source.form_entry_source)
+      expect(imported.document.cited_source).to eq(source)
+    end
+
+    it "counts every submission as a sign-off through the form, changed or not" do
+      post services_path, params: {service: {name: "Community lunch"}}
+      created = Service.last
+      expect(created).to have_attributes(confirmed_by: admin, confirmation_method: "form")
+
+      created.confirm!(by: admin, method: "phone")
+      patch service_path(created), params: {service: {name: "Community lunch"}}
+
+      expect(created.reload).to have_attributes(confirmed_by: admin, confirmation_method: "form")
+      expect(created.documents.count).to eq(1)
+    end
+
+    # A moderator removed it after a report. Saving its form confirms it again.
+    it "brings back a removed service with a new document of what was submitted, even unchanged" do
+      service.remove!
+      get edit_service_path(service)
+      expect(response.body).to include("A moderator removed this service")
+
+      expect { patch service_path(service), params: {service: {name: "Community lunch"}} }
+        .to change(Document, :count).by(1)
+
+      expect(service.reload).not_to be_removed
+      expect(service.document.embedding).to be_present
+      expect(Service.visible).to include(service)
+    end
+
     it "shows the form again when the name is missing" do
       post services_path, params: {service: {name: ""}}
 
@@ -83,9 +151,9 @@ RSpec.describe "Services", type: :request do
     end
 
     it "shows a service and where it came from" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
-      service.update!(document: document, phone: "250-555-0100")
+      service.back_with!(document, via: "import")
+      service.update!(phone: "250-555-0100")
 
       get service_path(service)
 
@@ -106,8 +174,21 @@ RSpec.describe "Services", type: :request do
       expect(response.body).to include("by phone by services-admin@example.com")
     end
 
+    it "signs off only the version that was checked, not one that replaced it meanwhile" do
+      checked = service.document
+      service.submit({hours: "Daily"}, by: nil)
+
+      post confirm_service_path(service), params: {confirmation_method: "phone", document_id: checked.id}
+
+      expect(flash[:alert]).to include("Its details changed while you were checking them")
+      expect(service.reload.confirmation_method).to be_nil
+
+      get service_path(service)
+      expect(Nokogiri::HTML(response.body).at_css("input[name=document_id]")["value"]).to eq(service.document.id.to_s)
+    end
+
     it "doesn't confirm without knowing how the details were checked" do
-      ["guess", "upload"].each do |how|
+      ["guess", "upload", "form"].each do |how|
         post confirm_service_path(service), params: {confirmation_method: how}
 
         expect(flash[:alert]).to eq("Choose how you confirmed the details.")
@@ -116,16 +197,29 @@ RSpec.describe "Services", type: :request do
     end
 
     it "says when a moderator removed the service's row after a report" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
-      service.update!(document: document)
+      service.back_with!(document, via: "import")
 
       get service_path(service)
       expect(response.body).not_to include("Removed by a moderator")
 
-      document.reports.create!(reason: "out of date", status: "valid")
+      service.remove!
       get service_path(service)
       expect(response.body).to include("Removed by a moderator after a report")
+      expect(response.body).to include(%(href="#{edit_service_path(service)}">Confirm details))
+      expect(response.body).not_to include(confirm_service_path(service))
+    end
+
+    it "sends a removed service to its form rather than confirming it" do
+      document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
+      service.back_with!(document, via: "import")
+      service.remove!
+
+      post confirm_service_path(service), params: {confirmation_method: "phone", document_id: document.id}
+
+      expect(response).to redirect_to(edit_service_path(service))
+      expect(service.reload.confirmed_at).to be_nil
+      expect(service).to be_removed
     end
 
     it "lists details that have no field of their own" do
@@ -212,10 +306,9 @@ RSpec.describe "Services", type: :request do
     end
 
     it "names where an imported service came from without linking to admin-only pages" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Victoria directory", source_type: "csv")
       row = source.documents.create!(title: "Lunch row", content: "Lunch")
-      imported = source.services.create!(name: "Imported lunch", organization: organization, document: row)
+      imported = backed_service(source.services, name: "Imported lunch", organization: organization, document: row)
 
       get service_path(imported)
 
@@ -224,9 +317,8 @@ RSpec.describe "Services", type: :request do
     end
 
     it "closes an imported service rather than deleting it" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Victoria directory", source_type: "csv")
-      imported = source.services.create!(name: "Imported lunch", organization: organization,
+      imported = backed_service(source.services, name: "Imported lunch", organization: organization,
         document: source.documents.create!(title: "Lunch row", content: "Lunch"))
 
       get service_path(imported)

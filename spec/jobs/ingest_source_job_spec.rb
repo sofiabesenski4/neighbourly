@@ -8,38 +8,26 @@ RSpec.describe IngestSourceJob do
     Source.create!(name: "Drop-in Centres", source_type: "csv", enrich_documents: true, upload_content: csv, ingestion_status: :pending)
   end
 
-  before do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-  end
-
   it "ingests the upload into documents" do
     expect { described_class.perform_now(source) }.to change(source.documents, :count).by(2)
   end
 
-  it "counts the services it brings in as confirmed by the person who uploaded it" do
-    uploader = User.create!(email: "uploader@example.com", password: "password123")
-
-    described_class.perform_now(source, uploader)
-
-    expect(source.services).to all(have_attributes(confirmed_by: uploader, confirmation_method: "upload"))
-  end
-
-  it "queues enrichment for each row not yet enriched" do
+  it "queues enrichment for each row's service not yet enriched" do
     described_class.perform_now(source)
 
-    expect(EnrichDocumentJob).to have_been_enqueued.exactly(2).times
-    source.documents.each { |document| expect(EnrichDocumentJob).to have_been_enqueued.with(document) }
+    expect(EnrichServiceJob).to have_been_enqueued.exactly(2).times
+    source.services.each { |service| expect(EnrichServiceJob).to have_been_enqueued.with(service) }
   end
 
-  it "does not queue enrichment again for rows already enriched" do
+  it "does not queue enrichment again for services already enriched" do
     described_class.perform_now(source)
-    source.documents.update_all(enriched_at: Time.current)
+    source.services.update_all(enriched_at: Time.current)
     source.update!(upload_content: csv, ingestion_status: :pending)
     clear_enqueued_jobs
 
     described_class.perform_now(source)
 
-    expect(EnrichDocumentJob).not_to have_been_enqueued
+    expect(EnrichServiceJob).not_to have_been_enqueued
   end
 
   it "does not queue enrichment when the source did not opt in" do
@@ -48,7 +36,7 @@ RSpec.describe IngestSourceJob do
     described_class.perform_now(source)
 
     expect(source.documents.count).to eq(2)
-    expect(EnrichDocumentJob).not_to have_been_enqueued
+    expect(EnrichServiceJob).not_to have_been_enqueued
   end
 
   it "does not queue enrichment for sources other than CSV" do
@@ -58,7 +46,7 @@ RSpec.describe IngestSourceJob do
     described_class.perform_now(html_source)
 
     expect(html_source.documents).to exist
-    expect(EnrichDocumentJob).not_to have_been_enqueued
+    expect(EnrichServiceJob).not_to have_been_enqueued
   end
 
   it "marks the source succeeded and drops the stored upload" do
@@ -108,6 +96,7 @@ RSpec.describe IngestSourceJob do
 
     it "clears the previous error when retried" do
       expect { described_class.perform_now(source) }.to raise_error(ActiveRecord::RecordNotSaved)
+      # The embedding service is back.
       allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
 
       described_class.perform_now(source)

@@ -4,13 +4,12 @@ class SourcesController < ApplicationController
   def index
     authorize Source
     @sources = policy_scope(Source).where.not(source_type: "form").order(created_at: :desc)
-    @documents = Document.joins(:source).where(sources: {source_type: "form"}).includes(:address, :categories).order(created_at: :desc)
   end
 
   def show
     @source = Source.find(params[:id])
     authorize @source
-    @documents = @source.documents.order(title: :asc)
+    @documents = @source.documents.includes(:service).order(title: :asc)
   end
 
   def new
@@ -56,6 +55,13 @@ class SourcesController < ApplicationController
   def destroy
     @source = Source.find(params[:id])
     authorize @source
+    # Every service added through the form is backed by a document in Form
+    # Entries, so deleting it would delete them all.
+    if @source.form?
+      redirect_to @source, alert: "Form Entries holds the documents behind services added through the form, so it can't be deleted."
+      return
+    end
+
     @source.destroy!
     redirect_to sources_path, notice: "Source '#{@source.name}' was deleted.", status: :see_other
   end

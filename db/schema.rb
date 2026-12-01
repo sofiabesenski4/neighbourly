@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_21_004559) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -133,8 +133,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
     t.bigint "source_id", null: false
     t.string "title"
     t.datetime "updated_at", null: false
-    t.datetime "enriched_at"
-    t.index ["source_id", "external_id"], name: "index_documents_on_source_id_and_external_id", unique: true
+    t.index ["source_id", "external_id"], name: "index_documents_on_source_id_and_external_id"
     t.index ["source_id"], name: "index_documents_on_source_id"
   end
 
@@ -272,6 +271,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'succeeded'::character varying::text, 'failed'::character varying::text, 'cancelled'::character varying::text])"
   end
 
+  create_table "service_documents", force: :cascade do |t|
+    t.bigint "service_id", null: false
+    t.bigint "document_id", null: false
+    t.boolean "current", default: false, null: false
+    t.bigint "submitted_by_id"
+    t.string "submitted_via", null: false
+    t.datetime "superseded_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.datetime "confirmed_at"
+    t.bigint "confirmed_by_id"
+    t.string "confirmation_method"
+    t.index ["confirmed_by_id"], name: "index_service_documents_on_confirmed_by_id"
+    t.index ["document_id"], name: "index_service_documents_on_document_id"
+    t.index ["service_id"], name: "index_service_documents_on_current_service", unique: true, where: "current"
+    t.index ["service_id"], name: "index_service_documents_on_service_id"
+    t.index ["submitted_by_id"], name: "index_service_documents_on_submitted_by_id"
+  end
+
   create_table "services", force: :cascade do |t|
     t.string "name", null: false
     t.text "description"
@@ -282,15 +300,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
     t.boolean "closed", default: false, null: false
     t.bigint "organization_id"
     t.bigint "source_id", null: false
-    t.bigint "document_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "additional_details", default: {}, null: false
-    t.datetime "confirmed_at"
-    t.string "confirmation_method"
-    t.bigint "confirmed_by_id"
-    t.index ["confirmed_by_id"], name: "index_services_on_confirmed_by_id"
-    t.index ["document_id"], name: "index_services_on_document_id", unique: true
+    t.datetime "removed_at"
+    t.boolean "enrichment_requested", default: false, null: false
+    t.datetime "enriched_at"
+    t.bigint "enrichment_requested_by_id"
+    t.index ["enrichment_requested_by_id"], name: "index_services_on_enrichment_requested_by_id"
     t.index ["organization_id"], name: "index_services_on_organization_id"
     t.index ["source_id"], name: "index_services_on_source_id"
   end
@@ -456,6 +473,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
     t.text "ingestion_error"
     t.binary "upload_content"
     t.boolean "enrich_documents", default: false, null: false
+    t.index ["source_type"], name: "index_sources_on_one_form_entries", unique: true, where: "((source_type)::text = 'form'::text)"
   end
 
   create_table "users", force: :cascade do |t|
@@ -491,10 +509,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_20_062624) do
   add_foreign_key "organizations", "sources", on_delete: :nullify
   add_foreign_key "reports", "documents"
   add_foreign_key "reports", "users"
-  add_foreign_key "services", "documents", on_delete: :nullify
+  add_foreign_key "service_documents", "documents", on_delete: :cascade
+  add_foreign_key "service_documents", "services", on_delete: :cascade
+  add_foreign_key "service_documents", "users", column: "confirmed_by_id", on_delete: :nullify
+  add_foreign_key "service_documents", "users", column: "submitted_by_id", on_delete: :nullify
   add_foreign_key "services", "organizations", on_delete: :nullify
   add_foreign_key "services", "sources", on_delete: :cascade
-  add_foreign_key "services", "users", column: "confirmed_by_id", on_delete: :nullify
+  add_foreign_key "services", "users", column: "enrichment_requested_by_id", on_delete: :nullify
   add_foreign_key "solid_queue_batch_executions", "solid_queue_batches", column: "batch_id", on_delete: :cascade
   add_foreign_key "solid_queue_batch_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade

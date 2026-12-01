@@ -25,7 +25,7 @@ class ServicePolicy < ApplicationPolicy
   # chat. Closing it hides it from both. An admin can remove the imported row
   # from its source instead.
   def destroy?
-    show? && record.document_id.nil?
+    show? && !record.imported?
   end
 
   class Scope < ApplicationPolicy::Scope

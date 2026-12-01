@@ -123,6 +123,15 @@ RSpec.describe "Reports", type: :request do
         follow_redirect!
         expect(response.body).to include("Report dismissed")
       end
+
+      it "leaves a report another moderator accepted meanwhile as they decided" do
+        report.update!(status: "valid")
+
+        patch dismiss_report_path(report)
+
+        expect(flash[:alert]).to eq("This report was already handled.")
+        expect(report.reload.status).to eq("valid")
+      end
     end
 
     context "as regular user" do
@@ -178,6 +187,52 @@ RSpec.describe "Reports", type: :request do
       it "preserves the document record" do
         patch validate_report_path(report)
         expect(Document.exists?(document.id)).to be true
+      end
+
+      # Removing is the moderator's choice when accepting, never automatic on a report.
+      it "removes the service the document backs, whichever version was reported" do
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
+        newer = document.source.documents.create!(title: "Test Shelter", content: "Test Shelter\nHours: Noon")
+        service.back_with!(newer, via: "import")
+        expect(Service.visible).to include(service)
+
+        patch validate_report_path(report)
+
+        expect(service.reload).to be_removed
+        expect(Service.visible).not_to include(service)
+        expect(newer.reload.embedding).to be_nil
+      end
+
+      it "accepts nothing, and removes nothing, when the report was already handled" do
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
+        report.update!(status: "dismissed")
+
+        patch validate_report_path(report)
+
+        expect(flash[:alert]).to eq("This report was already handled.")
+        expect(report.reload.status).to eq("dismissed")
+        expect(service.reload).not_to be_removed
+      end
+
+      it "accepts nothing when the service can't be removed" do
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
+        allow_any_instance_of(Service).to receive(:remove!).and_raise(ActiveRecord::RecordInvalid)
+
+        patch validate_report_path(report)
+
+        expect(response).to have_http_status(:unprocessable_entity)
+        expect(report.reload.status).to eq("pending")
+        expect(document.reload.embedding).not_to be_nil
+        expect(service.reload).not_to be_removed
+      end
+
+      it "leaves the service alone while the report is only pending or dismissed" do
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
+
+        patch dismiss_report_path(report)
+
+        expect(service.reload).not_to be_removed
+        expect(Service.visible).to include(service)
       end
 
       it "redirects to reports index with a notice" do

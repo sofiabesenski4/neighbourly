@@ -19,8 +19,6 @@ RSpec.describe Document, type: :model do
   # Where a resource is lives on its address. Resources saved before addresses had
   # their own table keep it in metadata, and are read from there.
   describe "#location" do
-    before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
-
     it "reads the resource's address" do
       document = source.documents.build(content: "Resource", metadata: {city: "Old"})
       document.assign_address(street_address: "919 Pandora Ave", city: "Victoria", phone: "250-555-0100", lat: "48.42", lng: "-123.35")
@@ -65,14 +63,11 @@ RSpec.describe Document, type: :model do
     end
 
     it "belongs to a source" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-
       doc = source.documents.create!(content: "test", external_id: "1")
       expect(doc.source).to eq(source)
     end
 
     it "shares categories between documents" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       first = source.documents.create!(content: "first", external_id: "1", category_names: ["Shelters"])
       second = source.documents.create!(content: "second", external_id: "2", category_names: ["Shelters"])
 
@@ -80,7 +75,6 @@ RSpec.describe Document, type: :model do
     end
 
     it "ignores category names that are not in the categories table" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = source.documents.create!(
         content: "test",
         external_id: "unknown-category",
@@ -92,7 +86,6 @@ RSpec.describe Document, type: :model do
     end
 
     it "keeps categories when their document is deleted" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = source.documents.create!(content: "test", external_id: "orphan", category_names: ["Shelters"])
       category = document.categories.first
 
@@ -102,7 +95,6 @@ RSpec.describe Document, type: :model do
     end
 
     it "keeps categories that are still associated with other documents" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       first = source.documents.create!(content: "first", external_id: "first", category_names: ["Shelters"])
       second = source.documents.create!(content: "second", external_id: "second", category_names: ["Shelters"])
       category = first.categories.first
@@ -113,7 +105,6 @@ RSpec.describe Document, type: :model do
     end
 
     it "keeps old categories after replacing a document's categories" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = source.documents.create!(content: "test", external_id: "replace", category_names: ["Shelters"])
       old_category = document.categories.first
 
@@ -124,7 +115,6 @@ RSpec.describe Document, type: :model do
     end
 
     it "rolls back category replacement when the document save fails" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = source.documents.create!(content: "original", external_id: "rollback", category_names: ["Shelters"])
       old_category = document.categories.first
       allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error.new("API down"))
@@ -189,10 +179,6 @@ RSpec.describe Document, type: :model do
   end
 
   describe ".in_categories" do
-    before do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-    end
-
     it "matches any selected association and returns each document once" do
       meals = Category.create!(name: "Meals")
       showers = Category.create!(name: "Showers")

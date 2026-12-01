@@ -7,7 +7,7 @@ class ServicesController < ApplicationController
     authorize Service
     @sort = Service::SORTS.key?(params[:sort]) ? params[:sort] : "name"
     @direction = (params[:direction] == "desc") ? "desc" : "asc"
-    @services = policy_scope(Service).sorted_by(@sort, @direction).includes(:organization, :categories, :address)
+    @services = policy_scope(Service).sorted_by(@sort, @direction).includes(:organization, :categories, :address, :current_service_document)
   end
 
   def show
@@ -24,11 +24,11 @@ class ServicesController < ApplicationController
 
   def create
     authorize Service
-    # The person adding it is the source of a service added here, like a
-    # resource added through the resource form.
-    @service = Source.form_entry_source.services.build(service_params)
-    @service.organization_id = current_user.organization_id unless current_user.admin?
-    if @service.save
+    # The person adding it is the source of a service added here.
+    @service = Source.form_entry_source.services.build
+    attributes = service_params
+    attributes[:organization_id] = current_user.organization_id unless current_user.admin?
+    if @service.submit(attributes, by: current_user)
       redirect_to @service, notice: "Service '#{@service.name}' was created."
     else
       render :new, status: :unprocessable_entity
@@ -41,7 +41,7 @@ class ServicesController < ApplicationController
 
   def update
     authorize @service
-    if @service.update(service_params)
+    if @service.submit(service_params, by: current_user)
       redirect_to @service, notice: "Service '#{@service.name}' was updated."
     else
       render :edit, status: :unprocessable_entity
@@ -52,11 +52,16 @@ class ServicesController < ApplicationController
   def confirm
     authorize @service, :update?
     how = params[:confirmation_method]
-    if Service::CHECKING_METHODS.key?(how)
-      @service.confirm!(by: current_user, method: how)
+    if @service.document.nil?
+      redirect_to @service, alert: "Submit its details through the form first, so there is a version to confirm."
+    elsif @service.removed?
+      redirect_to edit_service_path(@service), alert: "A moderator removed this service. Save its details here to confirm them and bring it back."
+    elsif !Service::CHECKING_METHODS.key?(how)
+      redirect_to @service, alert: "Choose how you confirmed the details."
+    elsif @service.confirm!(by: current_user, method: how, version: params[:document_id])
       redirect_to @service, notice: "Service '#{@service.name}' was confirmed #{Service::CONFIRMATION_METHODS[how]}."
     else
-      redirect_to @service, alert: "Choose how you confirmed the details."
+      redirect_to @service, alert: "Its details changed while you were checking them. Check the new details, then confirm again."
     end
   end
 

@@ -18,7 +18,7 @@ class ReportsController < ApplicationController
 
   def index
     authorize Report
-    @reports = policy_scope(Report).most_recent.includes(document: [:source, :service], user: [])
+    @reports = policy_scope(Report).most_recent.includes(document: [:source, :service_document, {service: :document}], user: [])
   end
 
   def create
@@ -36,7 +36,16 @@ class ReportsController < ApplicationController
   def dismiss
     @report = Report.find(params[:id])
     authorize @report, :update?
-    @report.update!(status: "dismissed")
+
+    # Locked the same way as accepting a removal, so a report another
+    # moderator accepted meanwhile keeps its service's "Needs confirmation".
+    dismissed = @report.document.with_lock do
+      next false unless @report.reload.pending?
+
+      @report.update!(status: "dismissed")
+    end
+    return redirect_to(reports_path, alert: "This report was already handled.") unless dismissed
+
     redirect_to reports_path, notice: "Report dismissed."
   end
 
@@ -45,15 +54,28 @@ class ReportsController < ApplicationController
     authorize @report, :update?
 
     document = @report.document
+    service = document.service
 
-    # Enrichment writes the embedding under this lock too, so it cannot put
-    # the resource back into search after the removal is accepted.
-    document.with_lock do
+    # Accepting the report and removing what it reported happen together, so
+    # a report is never accepted while its service stays in chat or on
+    # printouts. The moderator chose to remove it, so its service goes too,
+    # whichever version was reported, until someone confirms its details
+    # again. Locked, so a report another moderator handled meanwhile is left
+    # as they decided. The service is locked before its document, the same
+    # order as saving its form, so the two never wait on each other.
+    accepted = Report.transaction do
+      service&.lock!
+      document.lock!
+      next false unless @report.reload.pending?
+
       document.reports.pending.update_all(status: "valid")
       document.update_column(:embedding, nil)
+      service&.remove!
+      true
     end
+    return redirect_to(reports_path, alert: "This report was already handled.") unless accepted
 
-    redirect_to reports_path, notice: "Removal accepted. '#{document.title}' has been removed from #{helpers.removal_places(document)}."
+    redirect_to reports_path, notice: "Removal accepted. '#{service&.name || document.title}' has been removed from #{helpers.removal_places(document)}."
   end
 
   private

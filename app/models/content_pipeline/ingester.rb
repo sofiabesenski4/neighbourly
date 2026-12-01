@@ -6,15 +6,14 @@ module ContentPipeline
   #   Ingester.new(source).call           — fetches content from source URL
   #   Ingester.new(source).ingest(string) — ingests raw content directly (file upload)
   class Ingester
-    # What a changed row no longer says is cleared from its service. The
-    # service forgets an earlier confirmation itself, only if a detail it
-    # vouched for now reads differently.
-    CLEARED_SERVICE_FIELDS = %i[description hours phone email website]
+    # What a changed row no longer says is cleared from its service, along
+    # with what AI filled in for the old row, which it fills in again.
+    CLEARED_SERVICE_FIELDS = %i[description hours phone email website enriched_at]
       .index_with(nil).merge(closed: false, additional_details: {}).freeze
     CLEARED_ADDRESS_FIELDS = %i[street_address city province postal_code country].index_with(nil).freeze
 
     # confirmed_by is the person uploading the content. Everything their
-    # upload brings in counts as confirmed by them, changed or not.
+    # upload brings in counts as signed off by them, changed or not.
     def initialize(source, confirmed_by: nil)
       @source = source
       @confirmed_by = confirmed_by
@@ -35,20 +34,19 @@ module ContentPipeline
 
       Rails.logger.info "[ContentPipeline] Parsed #{chunks.size} chunks from #{@source.name}"
 
-      written = []
-      rows = []
-      begin
+      waiting = []
+      @uploaded = Set.new
+      one_import_at_a_time do
         chunks.each_with_index do |chunk, index|
-          document = upsert_document(chunk)
-          written << document if document
-          rows << chunk[:external_id]
+          service = upsert_document(chunk)
+          waiting << service if service
           Rails.logger.info "[ContentPipeline] Embedded chunk #{index + 1}/#{chunks.size}"
         end
       ensure
-        # Rows saved before a later row fails are kept, so they are enriched
-        # and confirmed too.
-        confirm_uploaded(rows)
-        enqueue_enrichment(written) if @source.enrich_documents?
+        # Rows saved before a later row fails are kept, so their services are
+        # filled in and confirmed too.
+        confirm_uploaded
+        enqueue_enrichment(waiting)
       end
       @source.update!(last_fetched_at: Time.current)
 
@@ -64,21 +62,37 @@ module ContentPipeline
 
     private
 
-    def confirm_uploaded(external_ids)
-      return if @confirmed_by.nil? || external_ids.empty?
+    # Signs off each service whose current version is one this upload wrote
+    # or sent again unchanged, or what AI filled in from one. A service now
+    # backed by something a person wrote since, like a later form entry, or
+    # by another import's version, isn't vouched for by it.
+    def confirm_uploaded
+      return if @confirmed_by.nil? || @uploaded.empty?
 
-      @source.services.where(document: @source.documents.where(external_id: external_ids))
-        .update_all(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
+      Service.where(id: ServiceDocument.where(document_id: @uploaded.to_a).select(:service_id)).find_each do |service|
+        # Locked, as AI's version is written under the same lock, so the
+        # sign-off lands on whichever version is current once AI is done.
+        service.with_lock do
+          link = service.current_service_document
+          backing = service.service_documents.reject { |version| version.submitted_via == "ai" }.last
+          next unless link && backing && @uploaded.include?(backing.document_id)
+
+          link.update_columns(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
+        end
+      rescue ActiveRecord::RecordNotFound
+        # Deleted since this upload wrote it, so there is nothing to sign
+        # off. The rest of the upload is still signed off and filled in.
+        next
+      end
     end
 
-    # CSV rows arrive as raw "Header: value" text. Each row this run wrote
-    # gets its own job to summarize and categorize it, so one slow or failed
-    # LLM call does not hold up the rest. Queued here so uploads and URL
-    # refreshes alike get enriched. Rows left waiting by earlier runs are
-    # caught up by sources:enrich.
-    def enqueue_enrichment(documents)
-      documents.each_slice(1000) do |batch|
-        ActiveJob.perform_all_later(batch.map { |document| EnrichDocumentJob.new(document) })
+    # Each service this run left waiting for AI gets its own job, so one slow
+    # or failed model call does not hold up the rest. Queued here so uploads
+    # and URL refreshes alike are filled in. Services left waiting by earlier
+    # runs are caught up by sources:enrich.
+    def enqueue_enrichment(services)
+      services.each_slice(1000) do |batch|
+        ActiveJob.perform_all_later(batch.map { |service| EnrichServiceJob.new(service) })
       end
     end
 
@@ -93,51 +107,92 @@ module ContentPipeline
       end
     end
 
-    def upsert_document(chunk)
-      document = @source.documents.find_or_initialize_by(external_id: chunk[:external_id])
-      return write_document(document, chunk) if document.new_record?
+    # Imports of one source run one at a time, however they were started,
+    # so two can't both add the first version of a new row, or each compare
+    # a row with a version the other is replacing. It is a database lock held
+    # outside any transaction, so each row is still saved as it goes.
+    IMPORT_LOCK = 7417
 
-      # Enrichment may save this row while it is being replaced. Locking
-      # reloads it, so a summary of the old row cannot survive on the new one.
-      document.with_lock { write_document(document, chunk) }
+    def one_import_at_a_time
+      connection = ActiveRecord::Base.connection
+      connection.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_lock(?, ?)", IMPORT_LOCK, @source.id]))
+      yield
+    ensure
+      connection&.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_unlock(?, ?)", IMPORT_LOCK, @source.id]))
     end
 
-    # Returns the document when enrichment may still be due for it, or nil
-    # when an unchanged enriched row was kept as it was.
+    def upsert_document(chunk)
+      document = newest_version(chunk[:external_id]) || @source.documents.build(external_id: chunk[:external_id])
+      # Rows are no longer filled in by AI, and imports of a source run one at
+      # a time, so nothing else writes a row while it is compared.
+      write_document(document, chunk)
+    end
+
+    # A row's newest version is the one a re-import compares with.
+    def newest_version(external_id)
+      @source.documents.where(external_id: external_id).order(:id).last
+    end
+
+    # Returns the row's service when it is waiting for AI, or nil.
     def write_document(document, chunk)
-      # An unchanged row is left as it is, so it keeps the summary and
-      # categories enrichment gave it, and admins' edits to its service. It
-      # only gets a service when it has none, as when an admin deleted it. Web
-      # page chunks are always written: their metadata doesn't hold their text.
+      # An unchanged row is left as it is, so its service keeps what AI and
+      # people filled in. It only gets a service when it has none, as when an
+      # admin deleted it. Web page chunks are always written: their metadata
+      # doesn't hold their text.
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
-        write_service(document, chunk) if document.service.nil?
-        return document.enriched_at? ? nil : document
+        service = document.service || back_new_service_with(document, chunk)
+        @uploaded << document.id
+        return waiting_service(service)
       end
 
-      document.enriched_at = nil
-      # The address is set again from what this row gives, which clears any
-      # parts enrichment filled in for the old row.
+      # A row that backs a service is kept as it was, as a record of what the
+      # service said. A changed row is a new version of it. Web page chunks
+      # back no service, so they are rewritten in place.
+      previous = document if chunk[:service] && document.persisted?
+      document = @source.documents.build(external_id: chunk[:external_id]) if previous
+      # The new version's address is what this row gives.
       document.assign_address(**chunk[:address]) if chunk[:address]
       document.title = chunk[:title]
       document.content = chunk[:content]
       document.metadata = chunk[:metadata]
       # One transaction, so a row never ends up with a document but no
       # service, or a service read from an older version of the row.
-      Document.transaction do
+      service = Document.transaction do
         document.save_with_category_names!(chunk[:categories] || [])
+        write_service(document, chunk, service: previous&.service)
+      end
+      @uploaded << document.id if chunk[:service]
+      waiting_service(service)
+    end
+
+    # A row whose service an admin deleted gets a new one. The row was taken
+    # out of search with the old service, so it goes back in, and the new
+    # service is only saved if it does.
+    def back_new_service_with(document, chunk)
+      Document.transaction do
+        document.update!(embedding: ContentPipeline::Embedder.embed(document.content)) if document.embedding.nil?
         write_service(document, chunk)
       end
-      document
+    end
+
+    def waiting_service(service)
+      service if service&.awaiting_enrichment?
     end
 
     # The service this row describes, linked to the organization it names.
-    # Like the resource, it is set again from a changed row, clearing what
-    # enrichment filled in.
-    def write_service(document, chunk)
+    # It is set again from a changed row, clearing what AI filled in, and the
+    # row's newest version backs it. A source that uses AI asks for it to be
+    # filled in again, on behalf of whoever uploaded the row. Returns the
+    # service.
+    def write_service(document, chunk, service: document.service)
       return unless chunk[:service]
 
-      service = document.service || @source.services.build(document: document)
+      # AI may have filled the service in since it was loaded. Locking reloads
+      # it, so clearing what AI wrote clears it for real.
+      service = service&.lock! || @source.services.build
       service.assign_attributes(CLEARED_SERVICE_FIELDS.merge(chunk[:service]))
+      service.enrichment_requested = @source.enrich_documents?
+      service.enrichment_requested_by = @confirmed_by if @source.enrich_documents?
       write_service_address(service, chunk[:address] || {})
       # A service stays with its organization while the row names it by any
       # name it has had, even if another organization now uses an old one.
@@ -145,6 +200,8 @@ module ContentPipeline
       service.organization = Organization.for_name(name, source: @source) unless service.organization&.goes_by?(name)
       service.categories = document.categories
       service.save!
+      service.back_with!(document, via: "import", by: @confirmed_by)
+      service
     end
 
     # The service's address is where the row says, the same as the resource's.

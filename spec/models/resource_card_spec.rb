@@ -115,8 +115,8 @@ RSpec.describe ResourceCard do
   end
 
   it "says when and how the service was last confirmed, without who" do
-    confirmed = card(confirmed_at: Time.zone.parse("2026-11-20 10:00"), confirmation_method: "phone",
-      confirmed_by: User.new(email: "checker@example.com"))
+    confirmed = card(current_service_document: ServiceDocument.new(confirmed_at: Time.zone.parse("2026-11-20 10:00"),
+      confirmation_method: "phone", confirmed_by: User.new(email: "checker@example.com")))
 
     expect(confirmed.fields).to eq([{label: "Last confirmed", value: "Nov 20, 2026 by phone"}])
     expect(confirmed.as_json.to_json).not_to include("checker@example.com")

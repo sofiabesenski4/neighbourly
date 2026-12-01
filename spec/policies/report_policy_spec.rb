@@ -5,7 +5,6 @@ RSpec.describe ReportPolicy do
   let(:regular_user) { User.create!(email: "user@example.com", password: "password123", admin: false) }
   let(:source) { Source.create!(name: "Test", url: "https://example.com", source_type: "csv") }
   let(:document) {
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
     source.documents.create!(content: "test", title: "Test", external_id: "1")
   }
   let(:report) { Report.create!(document: document, user: regular_user, reason: "out of date") }

@@ -24,9 +24,8 @@ RSpec.describe ServicePolicy do
 
   # It would come back with the next import, and its row would stay in chat.
   it "lets nobody delete an imported service, though it can be edited and closed" do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
     source = Source.create!(name: "Directory", source_type: "csv")
-    imported = source.services.create!(name: "Imported lunch", organization: organization,
+    imported = backed_service(source.services, name: "Imported lunch", organization: organization,
       document: source.documents.create!(title: "Lunch row", content: "Lunch"))
 
     [admin, member].each do |user|

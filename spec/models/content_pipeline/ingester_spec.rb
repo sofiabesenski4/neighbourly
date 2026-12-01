@@ -145,17 +145,19 @@ RSpec.describe ContentPipeline::Ingester do
         expect(doc.embedding).not_to be_nil
       end
 
-      it "queues enrichment for each new row, whether uploaded or fetched from a URL" do
+      it "queues enrichment for each new row's service, whether uploaded or fetched from a URL" do
         source.update!(url: "https://example.com/centres.csv")
         allow_any_instance_of(ContentPipeline::Fetcher).to receive(:call).and_return(csv)
 
-        expect { ingester.call }.to have_enqueued_job(EnrichDocumentJob).exactly(2).times
+        expect { ingester.call }.to have_enqueued_job(EnrichServiceJob).exactly(2).times
+        expect(source.services).to all(be_awaiting_enrichment)
       end
 
       it "queues no enrichment when the source did not opt in" do
         source.update!(enrich_documents: false)
 
-        expect { ingester.ingest(csv) }.not_to have_enqueued_job(EnrichDocumentJob)
+        expect { ingester.ingest(csv) }.not_to have_enqueued_job(EnrichServiceJob)
+        expect(source.services).to all(have_attributes(enrichment_requested: false))
       end
 
       it "still queues enrichment for rows saved before a later row fails" do
@@ -167,16 +169,16 @@ RSpec.describe ContentPipeline::Ingester do
         end
 
         expect { ingester.ingest(csv) }.to raise_error(ActiveRecord::RecordNotSaved)
-        expect(EnrichDocumentJob).to have_been_enqueued.with(source.documents.find_by!(title: "Harbour Meals"))
+        expect(EnrichServiceJob).to have_been_enqueued.with(source.documents.find_by!(title: "Harbour Meals").service)
       end
 
-      it "queues enrichment only for rows this ingestion wrote" do
+      it "queues enrichment only for services this ingestion wrote that are still waiting" do
         ingester.ingest(csv)
-        source.documents.find_by!(title: "Harbour Meals").update!(enriched_at: Time.current)
-        stale = source.documents.create!(content: "Name: Gone", external_id: "gone", metadata: {"Name" => "Gone"})
+        source.documents.find_by!(title: "Harbour Meals").service.update!(enriched_at: Time.current)
+        stale = source.services.create!(name: "Gone", enrichment_requested: true)
 
-        expect { described_class.new(source).ingest(csv) }.to have_enqueued_job(EnrichDocumentJob).exactly(:once)
-        expect(EnrichDocumentJob).not_to have_been_enqueued.with(stale)
+        expect { described_class.new(source).ingest(csv) }.to have_enqueued_job(EnrichServiceJob).exactly(:once)
+        expect(EnrichServiceJob).not_to have_been_enqueued.with(stale)
       end
 
       it "does not duplicate documents when the same file is ingested again" do
@@ -185,68 +187,85 @@ RSpec.describe ContentPipeline::Ingester do
         expect { ingester.ingest(csv) }.not_to change(Document, :count)
       end
 
-      context "when a row was already enriched" do
+      # Enrichment fills in services now, so rows keep what their file said.
+      it "never rewrites a row with a summary" do
+        ingester.ingest(csv)
+
+        expect(source.documents.find_by!(title: "Harbour Meals").content).to eq("Name: Harbour Meals\nAddress: 100 Harbour St")
+      end
+
+      context "when a row's service was already enriched" do
         let(:csv) { "id,Name,Address\n1,Harbour Meals,100 Harbour St\n" }
         let(:document) { source.documents.find_by!(external_id: "1") }
+        let(:newest) { source.documents.where(external_id: "1").order(:id).last }
+        let(:service) { document.service }
 
         before do
           ingester.ingest(csv)
-          document.update!(title: "Harbour Community Meals", content: "Free lunches.", enriched_at: Time.current)
+          service.update!(enriched_at: Time.current, hours: "Noon")
         end
 
         it "keeps the enrichment when the row is unchanged" do
-          expect { described_class.new(source).ingest(csv) }.not_to(change { document.reload.attributes })
+          expect { described_class.new(source).ingest(csv) }.not_to(change { service.reload.attributes })
         end
 
         it "keeps the enrichment when the only difference is coordinates from geocoding" do
           document.update_columns(metadata: document.metadata.merge("lat" => 48.43, "lng" => -123.37))
 
-          expect { described_class.new(source).ingest(csv) }.not_to have_enqueued_job(EnrichDocumentJob)
-          expect(document.reload).to have_attributes(
-            content: "Free lunches.", enriched_at: be_present, metadata: hash_including("lat" => 48.43, "lng" => -123.37)
-          )
+          expect { described_class.new(source).ingest(csv) }.not_to have_enqueued_job(EnrichServiceJob)
+          expect(service.reload).to have_attributes(hours: "Noon", enriched_at: be_present)
         end
 
         context "when the file supplies its own coordinates" do
           let(:csv) { "id,Name,Address,lat,lng\n1,Harbour Meals,100 Harbour St,48.43,-123.37\n" }
 
-          it "rewrites the row when those coordinates change" do
+          it "adds a version of the row, and sets its service again, when those coordinates change" do
             described_class.new(source).ingest(csv.sub("48.43", "48.50"))
 
-            expect(document.reload).to have_attributes(enriched_at: nil, metadata: hash_including("lat" => "48.50"))
+            expect(newest.metadata).to include("lat" => "48.50")
+            expect(document.reload.metadata).to include("lat" => "48.43")
+            expect(service.reload).to have_attributes(enriched_at: nil, hours: nil)
           end
         end
 
-        it "clears enrichment that lands while a changed row is being replaced" do
-          document.update!(enriched_at: nil)
-          allow(source.documents).to receive(:find_or_initialize_by).and_wrap_original do |original, **attributes|
-            original.call(**attributes).tap do |loaded|
-              Document.where(id: loaded.id).update_all(enriched_at: Time.current, content: "Summary of the old row.")
+        it "clears what AI filled in after the importer read the service" do
+          service.update_columns(enriched_at: nil)
+          raced = false
+          allow_any_instance_of(Document).to receive(:service).and_wrap_original do |original|
+            original.call.tap do |loaded|
+              next if raced || loaded.nil?
+
+              raced = true
+              Service.where(id: loaded.id).update_all(enriched_at: Time.current, hours: "Filled in")
             end
           end
 
           described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St"))
 
-          expect(document.reload).to have_attributes(
-            content: "id: 1\nName: Harbour Meals\nAddress: 200 Harbour St", enriched_at: nil
-          )
+          expect(service.reload).to have_attributes(enriched_at: nil, hours: nil)
         end
 
-        it "sets the address again from a changed row, clearing what enrichment filled in" do
-          document.address.update_columns(city: "Victoria", lat: 48.43, lng: -123.37)
+        it "gives the changed row's version its address, and leaves the service's lookup waiting for AI" do
+          service.address.update_columns(city: "Victoria", lat: 48.43, lng: -123.37)
 
+          # Only the row's own address is looked up now. The service's waits.
           expect { described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St")) }
-            .not_to have_enqueued_job(GeocodeAddressJob)
+            .to have_enqueued_job(GeocodeAddressJob).exactly(:once)
 
-          expect(document.reload.address).to have_attributes(street_address: "200 Harbour St", city: nil, coordinates: nil)
+          expect(newest.address).to have_attributes(street_address: "200 Harbour St")
+          expect(service.reload.address).to have_attributes(street_address: "200 Harbour St", city: nil, coordinates: nil)
+          expect(service).to be_awaiting_enrichment
         end
 
-        it "rewrites the row and clears enrichment when the row changed" do
-          described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St"))
+        # The old row stays as a record of what the service said, out of search.
+        it "keeps the row as it was, backs its service with a new version, and asks AI again" do
+          expect { described_class.new(source).ingest(csv.sub("100 Harbour St", "200 Harbour St")) }
+            .to have_enqueued_job(EnrichServiceJob).with(service)
 
-          expect(document.reload).to have_attributes(
-            title: "Harbour Meals", content: "id: 1\nName: Harbour Meals\nAddress: 200 Harbour St", enriched_at: nil
-          )
+          expect(newest).to have_attributes(title: "Harbour Meals", content: "id: 1\nName: Harbour Meals\nAddress: 200 Harbour St")
+          expect(document.reload).to have_attributes(content: "id: 1\nName: Harbour Meals\nAddress: 100 Harbour St", embedding: nil)
+          expect(service.reload).to have_attributes(hours: nil, enriched_at: nil, document: newest)
+          expect(service.documents).to eq([document, newest])
         end
       end
 
@@ -325,7 +344,7 @@ RSpec.describe ContentPipeline::Ingester do
         it "confirms every service an upload brings in, as the person uploading it" do
           uploader = User.create!(email: "uploader@example.com", password: "password123")
           ingester.ingest(csv)
-          expect(source.services.pluck(:confirmed_at)).to all(be_nil)
+          expect(source.services.map(&:confirmed_at)).to all(be_nil)
           service = source.documents.find_by!(external_id: "1").service
           service.confirm!(by: User.create!(email: "checker@example.com", password: "password123"), method: "phone")
 
@@ -335,8 +354,9 @@ RSpec.describe ContentPipeline::Ingester do
           expect(service.reload.confirmed_at).to be > 12.hours.from_now
         end
 
-        # Nobody has checked what a changed row now says.
-        it "clears a service's confirmation when a detail it vouched for changes, and keeps it otherwise" do
+        # Nobody has checked what a changed row now says. A refresh from the
+        # source's URL signs off nothing.
+        it "keeps a sign-off while its row is unchanged, and starts a changed row's version unconfirmed" do
           ingester.ingest(csv)
           service = source.documents.find_by!(external_id: "1").service
           service.confirm!(by: User.create!(email: "checker@example.com", password: "password123"), method: "phone")
@@ -344,12 +364,47 @@ RSpec.describe ContentPipeline::Ingester do
           described_class.new(source).ingest(csv)
           expect(service.reload.confirmation_method).to eq("phone")
 
-          # The row reads differently, but names the same organization and details.
-          described_class.new(source).ingest(csv.sub("Meals,Harbourside Society", "Meals,harbourside  SOCIETY"))
-          expect(service.reload.confirmation_method).to eq("phone")
-
           described_class.new(source).ingest(csv.sub("250-555-0101", "250-555-0199"))
           expect(service.reload).to have_attributes(confirmed_at: nil, confirmed_by: nil, confirmation_method: nil)
+          expect(service.service_documents.first.confirmation_method).to eq("phone")
+        end
+
+        it "signs off the rest of an upload when one of its services is deleted meanwhile" do
+          ingester.ingest(csv)
+          deleted = source.documents.find_by!(external_id: "1").service
+          allow_any_instance_of(Service).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+            Service.find_by(id: deleted.id)&.destroy! if original.receiver.id == deleted.id
+            original.call(*args, &block)
+          end
+          uploader = User.create!(email: "uploader@example.com", password: "password123")
+
+          described_class.new(source, confirmed_by: uploader).ingest(csv)
+
+          expect(source.services.reload.map(&:name)).to contain_exactly("Night Shelter", "Bike Repair")
+          expect(source.services).to all(have_attributes(confirmed_by: uploader, confirmation_method: "upload"))
+        end
+
+        it "renews the sign-off on what AI filled in from a row that is uploaded again unchanged" do
+          ingester.ingest(csv)
+          service = source.documents.find_by!(external_id: "1").service
+          service.back_with!(Source.form_entry_source.documents.create!(title: "Harbour Meals", content: "Filled in"), via: "ai")
+          uploader = User.create!(email: "uploader@example.com", password: "password123")
+
+          described_class.new(source, confirmed_by: uploader).ingest(csv)
+
+          expect(service.reload).to have_attributes(confirmed_by: uploader, confirmation_method: "upload")
+        end
+
+        # An admin's form entry is newer than the row, so an upload of the old row doesn't vouch for it.
+        it "doesn't sign off a service an admin has since changed through the form" do
+          ingester.ingest(csv)
+          service = source.documents.find_by!(external_id: "1").service
+          service.submit({hours: "Noon"}, by: nil)
+          uploader = User.create!(email: "uploader@example.com", password: "password123")
+
+          described_class.new(source, confirmed_by: uploader).ingest(csv)
+
+          expect(service.reload).to have_attributes(confirmed_by: nil, hours: "Noon")
         end
 
         it "keeps a service's coordinates when its row changes elsewhere" do
@@ -375,11 +430,14 @@ RSpec.describe ContentPipeline::Ingester do
         it "gives an unchanged row a service again when an admin deleted it" do
           ingester.ingest(csv)
           document = source.documents.find_by!(external_id: "1")
-          document.update!(enriched_at: Time.current)
           document.service.destroy!
 
           expect { described_class.new(source).ingest(csv) }.to change(Service, :count).by(1)
           expect(document.reload.service.name).to eq("Harbour Meals")
+          # The row left search with the deleted service, and comes back with the new one.
+          expect(document.embedding).to be_present
+          # Its source uses AI, so the new service is queued to be filled in.
+          expect(EnrichServiceJob).to have_been_enqueued.with(document.service)
         end
 
         it "saves no document when its service can't be saved" do

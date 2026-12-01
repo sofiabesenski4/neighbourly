@@ -14,7 +14,6 @@ RSpec.describe "resources rake tasks" do
   let(:source) { Source.create!(name: "Test", url: "https://example.com", source_type: "csv") }
 
   before do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
     # Rake only runs a task once per process unless it's told it can run again.
     Rake::Task["resources:geocode"].reenable
   end
@@ -55,8 +54,8 @@ RSpec.describe "resources rake tasks" do
   end
 
   it "leaves addresses waiting for enrichment to fill in" do
-    source.update!(source_type: "csv", url: nil, enrich_documents: true)
-    existing_address(street_address: "919 Pandora Ave")
+    service = source.services.create!(name: "Lunch", enrichment_requested: true)
+    Address.insert!({addressable_type: "Service", addressable_id: service.id, street_address: "919 Pandora Ave"})
 
     expect {
       expect { run_task }.not_to have_enqueued_job(GeocodeAddressJob)

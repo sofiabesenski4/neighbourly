@@ -27,7 +27,7 @@ class CategorySearch
     resources = resources.in_categories(selection.categories) unless unfiltered
     # Someone printing for one organization, or a few, sees only what they offer.
     resources = resources.where(organization_id: selection.organizations) if selection.organizations.any?
-    resources = resources.includes(:source, :categories, :address).alphabetical.to_a
+    resources = resources.includes(:source, :categories, :address, current_service_document: :confirmed_by).alphabetical.to_a
 
     if selection.query.present?
       term = selection.query.downcase

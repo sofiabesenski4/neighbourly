@@ -15,15 +15,8 @@ RSpec.describe "Sources", type: :system do
   before do
     allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector)
 
-    # CSV rows are enriched after ingestion. Reply with a summary of the row.
-    chat = instance_double(RubyLLM::Chat)
-    allow(RubyLLM).to receive(:chat).and_return(chat)
-    allow(chat).to receive_messages(with_instructions: chat, with_schema: chat)
-    allow(chat).to receive(:ask) do |prompt|
-      name = JSON.parse(prompt[/^Row: (.*)$/, 1])["Name"]
-      instance_double(RubyLLM::Message, content: {title: name, summary: "#{name} is a local service.", categories: [],
-                                                  address: "", city: "Victoria", phone: ""}.to_json)
-    end
+    # A CSV row's service is enriched after ingestion. Reply with what it fills in.
+    stub_model_reply { {categories: [], street_address: "", city: "Victoria", phone: ""}.to_json }
     # Rows with an address are looked up once ingested.
     allow(Geocoder).to receive(:locate).and_return(GeoPoint.new(lat: 48.42, lng: -123.37))
   end
@@ -89,22 +82,9 @@ RSpec.describe "Sources", type: :system do
       expect(page).to have_content("No sources have been added yet.")
     end
 
-    it "shows the Add resource button" do
+    it "adds services, rather than resources, through the services form" do
       visit sources_path
-      expect(page).to have_link("Add resource", href: new_document_path)
-    end
-
-    it "shows form-created documents on the sources page" do
-      form_source = Source.form_entry_source
-      Category.find_or_create_by!(name: "Shelters")
-      form_source.documents.create!(title: "Manual Resource", content: "test", category_names: ["Shelters"], metadata: {city: "Victoria"})
-
-      visit sources_path
-
-      expect(page).to have_content("Manual Resource")
-      expect(page).to have_content("FORM")
-      expect(page).to have_content("Victoria")
-      expect(page).to have_content("Shelters")
+      expect(page).to have_link("Add service", href: new_service_path)
     end
 
     describe "viewing a source" do
@@ -140,7 +120,7 @@ RSpec.describe "Sources", type: :system do
           click_button "Delete"
         end
 
-        expect(page).to have_content("Resource 'Doc B' was deleted")
+        expect(page).to have_content("Document 'Doc B' was deleted")
         expect(page).to have_content("Doc A")
         expect(source.documents.count).to eq(1)
       end
@@ -180,7 +160,7 @@ RSpec.describe "Sources", type: :system do
 
         fill_in "Source name", with: "Drop-in Centres"
         select "CSV (spreadsheet rows)", from: "Data type"
-        check "Summarize and categorize rows with AI (CSV only)"
+        check "Fill in each row's service with AI (CSV only)"
 
         file = create_temp_file("centres.csv", "Name,Address\nHarbour Meals,100 Harbour St\nNorthside Shelter,22 North Rd\n")
         attach_file "Upload file", file.path
@@ -189,19 +169,27 @@ RSpec.describe "Sources", type: :system do
 
         expect(page).to have_content("Source 'Drop-in Centres' created. Its documents are being ingested in the background.")
         expect(page).to have_content("2 document")
-        expect(Source.last).to be_csv
-        document = Document.find_by!(title: "Harbour Meals")
+        # AI's version of a service is saved in Form Entries, so the upload isn't the newest source.
+        source = Source.find_by!(name: "Drop-in Centres")
+        expect(source).to be_csv
+        document = source.documents.find_by!(title: "Harbour Meals")
         expect(document.metadata).to include("Address" => "100 Harbour St")
-        expect(document.content).to eq("Harbour Meals is a local service.\n\nName: Harbour Meals\nAddress: 100 Harbour St")
-        expect(document.enriched_at).to be_present
-        # The street comes from the file, the city from the summary, and the lookup ran after both.
-        expect(document.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria")
+        # The row stays as uploaded. Enrichment fills in its service.
+        expect(document.content).to eq("Name: Harbour Meals\nAddress: 100 Harbour St")
+        service = document.service
+        expect(service).to have_attributes(enriched_at: be_present)
+        # What AI filled in is the service's current version, credited to whoever uploaded the file, and their
+        # sign-off carries over to it.
+        expect(service.current_service_document).to have_attributes(submitted_via: "ai", submitted_by: admin,
+          confirmed_by: admin, confirmation_method: "upload")
+        # The street comes from the file, the city from enrichment, and the lookup ran after both.
+        expect(service.address).to have_attributes(street_address: "100 Harbour St", city: "Victoria")
         expect(Geocoder).to have_received(:locate).with("100 Harbour St, Victoria, BC")
-        expect(document.coordinates).to eq(GeoPoint.new(lat: 48.42, lng: -123.37))
+        expect(service.coordinates).to eq(GeoPoint.new(lat: 48.42, lng: -123.37))
         expect(page).to have_content("AI summaries")
       end
 
-      it "keeps rows as uploaded when AI summaries are not chosen" do
+      it "leaves services as uploaded when AI summaries are not chosen" do
         visit new_source_path
 
         fill_in "Source name", with: "Drop-in Centres"
@@ -210,10 +198,10 @@ RSpec.describe "Sources", type: :system do
 
         perform_enqueued_jobs { click_button "Upload and ingest" }
 
-        document = Document.find_by!(title: "Harbour Meals")
+        document = Source.find_by!(name: "Drop-in Centres").documents.find_by!(title: "Harbour Meals")
         expect(document.content).to eq("Name: Harbour Meals\nAddress: 100 Harbour St")
-        expect(document.enriched_at).to be_nil
-        expect(document.service).to have_attributes(confirmed_by: admin, confirmation_method: "upload")
+        expect(document.service).to have_attributes(enrichment_requested: false,
+          confirmed_by: admin, confirmation_method: "upload")
         expect(RubyLLM).not_to have_received(:chat)
         expect(page).not_to have_content("AI summaries")
       end
@@ -355,6 +343,17 @@ RSpec.describe "Sources", type: :system do
         expect(page).to have_content("Source 'To Delete' was deleted.")
         expect(Source.count).to eq(0)
         expect(Document.count).to eq(0)
+      end
+
+      it "keeps Form Entries, which holds the documents behind services added through the form" do
+        form_entries = Source.form_entry_source
+
+        visit source_path(form_entries)
+        expect(page).not_to have_button("Delete")
+
+        page.driver.submit :delete, source_path(form_entries), {}
+        expect(page).to have_content("Form Entries holds the documents behind services added through the form")
+        expect(Source.exists?(form_entries.id)).to be(true)
       end
     end
   end

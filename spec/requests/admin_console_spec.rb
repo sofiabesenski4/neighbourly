@@ -48,6 +48,6 @@ RSpec.describe "Admin console", type: :request do
       expect(sections.at_css("a[href='#{path}'] dd").text.squish).to eq(count)
     end
     expect(sections.at_css("a[href='#{sources_path}']").text.squish).to include("2 resources")
-    expect(response.body).to include(%(href="#{new_source_path}"), %(href="#{new_document_path}"))
+    expect(response.body).to include(%(href="#{new_source_path}"), %(href="#{new_service_path}"))
   end
 end

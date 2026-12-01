@@ -83,7 +83,7 @@ RSpec.describe RagContext do
         source.documents.create!(content: "Test Shelter\nPhone: 604-555-0000", title: "Test Shelter row", embedding: fake_vector)
       end
       let!(:service) do
-        source.services.create!(name: "Test Shelter", document: document, phone: "604-555-1234", hours: "Open 24 hours",
+        backed_service(source.services, name: "Test Shelter", document: document, phone: "604-555-1234", hours: "Open 24 hours",
           organization: Organization.create!(name: "Shelter Society"), address_attributes: {street_address: "1 Main St", city: "Victoria"})
       end
 
@@ -143,6 +143,12 @@ RSpec.describe RagContext do
 
       it "leaves out a closed service" do
         service.update!(closed: true)
+
+        expect(rag_context.augment("Where can I find shelter?").documents).to be_empty
+      end
+
+      it "leaves out a service a moderator removed" do
+        service.remove!
 
         expect(rag_context.augment("Where can I find shelter?").documents).to be_empty
       end

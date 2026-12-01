@@ -29,7 +29,7 @@ Rails.application.routes.draw do
     post :confirm, on: :member
   end
   resources :sources, only: [:index, :show, :new, :create, :destroy]
-  resources :documents, except: [:index]
+  resources :documents, only: [:show, :destroy]
   resources :reports, only: [:index, :create] do
     member do
       patch :dismiss

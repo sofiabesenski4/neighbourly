@@ -46,9 +46,9 @@ class Source < ApplicationRecord
     csv? && super
   end
 
+  # Form Entries holds every form and AI version. AI fills in services side
+  # by side, so several may look for it before it exists. Only one is made.
   def self.form_entry_source
-    find_or_create_by!(source_type: "form") do |s|
-      s.name = "Form Entries"
-    end
+    find_by(source_type: "form") || create_or_find_by!(source_type: "form") { |source| source.name = "Form Entries" }
   end
 end

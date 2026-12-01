@@ -97,7 +97,6 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "prints the same matching resources in the same order as the preview" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Local", source_type: "csv")
       source.services.create!(name: "Alpha meals", categories: [food, shelter])
       source.services.create!(name: "Zebra meals", categories: [shelter])
@@ -118,7 +117,6 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "sorts the preview and PDF nearest first, placing unknown distances last" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Local", source_type: "csv")
       source.services.create!(name: "Alpha meals", categories: [food], address_attributes: {lat: 48.44, lng: -123.36})
       source.services.create!(name: "Zebra meals", categories: [food, shelter], address_attributes: {lat: 48.421, lng: -123.36})
@@ -157,7 +155,6 @@ RSpec.describe "Flyers", type: :request do
 
     it "prints uncategorized resources when no categories have been configured" do
       Category.delete_all
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Local", source_type: "csv")
       source.services.create!(name: "Community noticeboard")
 
@@ -279,7 +276,6 @@ RSpec.describe "Flyers", type: :request do
       let(:pdf_headers) { {"Accept" => "application/pdf"} }
 
       before do
-        allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
         Source.create!(name: "Local", source_type: "csv").services.create!(name: "Community meal", categories: [food],
           address_attributes: {street_address: "1 Test St", lat: 48.43, lng: -123.36})
       end

@@ -226,6 +226,13 @@ RSpec.describe ContentPipeline::Parsers::Csv do
         expect(chunk[:service][:additional_details]).to eq("Address Line 2" => "Unit 4")
       end
 
+      it "names the organization from an Offered by column, the way a service's details name it" do
+        chunk = parser.parse("Name,Offered by\nHarbour Meals,Harbourside Society\n").first
+
+        expect(chunk[:organization]).to eq(name: "Harbourside Society")
+        expect(chunk[:service][:additional_details]).to eq({})
+      end
+
       it "names no organization when the row has no organization column" do
         expect(parser.parse("Name,Phone\nHarbour Meals,111\n").first[:organization]).to be_nil
       end
