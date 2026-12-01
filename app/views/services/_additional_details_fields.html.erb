@@ -1,0 +1,23 @@
+<%# Anything a service says that has no field of its own, as a name and what it says. Its own rows come first, then
+    a blank one for something new. %>
+<% rows = service.additional_details.map { |key, value| [key, service_detail_text(value)] } + [["", ""]] %>
+<fieldset class="min-w-0 space-y-3" data-controller="detail-rows">
+  <legend class="admin-label">Additional details</legend>
+  <p id="service_additional_details_hint" class="text-xs leading-5 text-stone-500">
+    Anything else people should know, like who can use it or how to get in. Clear what a detail says to remove it.
+  </p>
+  <div class="space-y-3" data-detail-rows-target="rows">
+    <% rows.each_with_index do |(key, value), index| %>
+      <%= render "services/additional_detail_row", key: key, value: value, index: index %>
+    <% end %>
+  </div>
+  <template data-detail-rows-target="template">
+    <%= render "services/additional_detail_row", key: "", value: "", index: "NEW_ROW" %>
+  </template>
+  <button type="button" class="admin-button-secondary" data-action="detail-rows#add">Add a detail</button>
+  <datalist id="service_detail_names">
+    <% ["Eligibility", "Ages", "Languages", "Intake", "Cost"].each do |name| %>
+      <option value="<%= name %>"></option>
+    <% end %>
+  </datalist>
+</fieldset>

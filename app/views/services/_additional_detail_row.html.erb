@@ -1,0 +1,22 @@
+<%# One additional detail. Its name and what it says are sent together under the same index. %>
+<% field = "service[additional_detail_rows][#{index}]" %>
+<% id = "service_additional_detail_rows_#{index}" %>
+<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+  <div class="min-w-0 space-y-1">
+    <%= label_tag "#{id}_key", "Detail", class: "admin-label" %>
+    <%= text_field_tag "#{field}[key]", key, id: "#{id}_key", list: "service_detail_names", autocomplete: "off", placeholder: "e.g. Eligibility",
+        class: "admin-input" %>
+  </div>
+  <div class="min-w-0 space-y-1 sm:col-span-2">
+    <%= label_tag "#{id}_value", "What it says", class: "admin-label" %>
+    <%# Long or several lines, as notes from an import often are, so all of it can be read while it is changed. %>
+    <% if value.include?("\n") || value.length > 60 %>
+      <%= text_area_tag "#{field}[value]", value, id: "#{id}_value", rows: (value.lines.size + value.length / 55).clamp(2, 8),
+          autocomplete: "off", class: "admin-input",
+          aria: { describedby: "service_additional_details_hint" } %>
+    <% else %>
+      <%= text_field_tag "#{field}[value]", value, id: "#{id}_value", placeholder: "e.g. Women and children", autocomplete: "off",
+          class: "admin-input", aria: { describedby: "service_additional_details_hint" } %>
+    <% end %>
+  </div>
+</div>

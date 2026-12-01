@@ -234,6 +234,44 @@ RSpec.describe "Services", type: :request do
       expect(page.text).to include("English, Punjabi", %("referral": false))
     end
 
+    it "offers each of a service's additional details in its form, with a blank row for another" do
+      service.update!(additional_details: {"Eligibility" => "Women", "referral_required" => false})
+
+      get edit_service_path(service)
+
+      page = Nokogiri::HTML(response.body)
+      rows = page.css("[data-detail-rows-target=rows] input[name$='[key]']").map { |input| [input["value"].to_s, input.parent.parent.at_css("[name$='[value]']")["value"].to_s] }
+      expect(rows).to eq([["Eligibility", "Women"], ["referral_required", "No"], ["", ""]])
+    end
+
+    # A person adds, changes and removes details, and what they left as it
+    # was keeps its stored value, like a yes or no or a list from an import.
+    it "saves the additional details as the form sends them" do
+      service.update!(additional_details: {"Eligibility" => "Women", "languages" => ["English", "Punjabi"],
+                                           "referral_required" => false, "Bring" => "A bowl"})
+
+      patch service_path(service), params: {service: {additional_detail_rows: {
+        "0" => {key: "Eligibility", value: "Women and children"},
+        "1" => {key: "languages", value: "English, Punjabi"},
+        "2" => {key: "referral_required", value: "No"},
+        "3" => {key: "Bring", value: ""},
+        "1700000000000" => {key: " Cost ", value: " Free "},
+        "1700000000001" => {key: "", value: "No name"}
+      }}}
+
+      expect(service.reload.additional_details).to eq("Eligibility" => "Women and children", "languages" => ["English", "Punjabi"],
+        "referral_required" => false, "Cost" => "Free")
+      expect(service.document.content).to include("Cost: Free", "Eligibility: Women and children")
+    end
+
+    it "keeps the additional details when the form doesn't send them" do
+      service.update!(additional_details: {"Eligibility" => "Women"})
+
+      patch service_path(service), params: {service: {hours: "Noon"}}
+
+      expect(service.reload.additional_details).to eq("Eligibility" => "Women")
+    end
+
     it "updates a service" do
       patch service_path(service), params: {service: {organization_id: "", closed: "1"}}
 

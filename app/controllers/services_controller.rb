@@ -81,7 +81,8 @@ class ServicesController < ApplicationController
   # services stay with their organization.
   def service_params
     fields = [:name, :description, :hours, :phone, :email, :website, :closed,
-      category_ids: [], address_attributes: [:id, :street_address, :city, :province, :postal_code, :country]]
+      category_ids: [], address_attributes: [:id, :street_address, :city, :province, :postal_code, :country],
+      additional_detail_rows: [:key, :value]]
     fields.unshift(:organization_id) if current_user.admin?
     params.require(:service).permit(*fields)
   end
