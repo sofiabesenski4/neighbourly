@@ -73,15 +73,9 @@ RSpec.describe "Landing page", type: :system do
     end
 
     composer = find("section[aria-label='Start a chat']")
-    printout = find("section[aria-labelledby='printout-heading']")
-    link = printout.find_link("Create printout")
-    expect(link.evaluate_script("getComputedStyle(this).backgroundColor"))
-      .to eq(composer.find("button[type='submit']").evaluate_script("getComputedStyle(this).backgroundColor"))
     features = find("section[aria-labelledby='community-heading']")
-    expect(printout.evaluate_script("this.getBoundingClientRect().top"))
-      .to be >= composer.evaluate_script("this.getBoundingClientRect().bottom")
     expect(features.evaluate_script("this.getBoundingClientRect().top"))
-      .to be >= printout.evaluate_script("this.getBoundingClientRect().bottom")
+      .to be >= composer.evaluate_script("this.getBoundingClientRect().bottom")
 
     hero = find("section[aria-labelledby='home-heading']")
     expect(hero.evaluate_script("this.getBoundingClientRect().width")).to be <= 808
@@ -99,15 +93,8 @@ RSpec.describe "Landing page", type: :system do
     expect(hero).to have_content("Victoria, BC")
     expect(hero).to have_content("Find food, shelter, health care, and everyday support nearby.")
 
-    printout = find("section[aria-labelledby='printout-heading']")
-    link = printout.find_link("Create printout", href: new_flyer_path)
     composer = find("section[aria-label='Start a chat']")
     expect(composer.evaluate_script("this.getBoundingClientRect().top") - hero.evaluate_script("this.getBoundingClientRect().bottom")).to be >= 24
-    expect(printout.evaluate_script("this.getBoundingClientRect().top") - composer.evaluate_script("this.getBoundingClientRect().bottom")).to be >= 24
-    expect(link.evaluate_script("this.getBoundingClientRect().top")).to be >= printout.find("p").evaluate_script("this.getBoundingClientRect().bottom")
-    expect(link.evaluate_script("this.getBoundingClientRect().right")).to be_within(1).of(printout.evaluate_script("this.getBoundingClientRect().right"))
-    expect(link.evaluate_script("this.getBoundingClientRect().height")).to be >= 44
-    expect(link.evaluate_script("this.getBoundingClientRect().left >= 0 && this.getBoundingClientRect().right <= window.innerWidth")).to be(true)
 
     hero.all("h1, p").each do |element|
       expect(element.evaluate_script("this.getBoundingClientRect().left >= 0 && this.getBoundingClientRect().right <= window.innerWidth")).to be(true)
@@ -157,8 +144,6 @@ RSpec.describe "Landing page", type: :system do
     articles = features.all("article", count: 3)
     expect(articles.map { |article| article.find("h3").text })
       .to eq(["Ask in plain language", "Local organizations", "Community moderated"])
-    expect(find("section[aria-labelledby='printout-heading']").evaluate_script("this.getBoundingClientRect().bottom"))
-      .to be <= page.evaluate_script("window.innerHeight")
     expect(features).to have_content("Describe what you need and get relevant results from community resources.")
     expect(features).not_to have_content("verified")
 
@@ -182,8 +167,6 @@ RSpec.describe "Landing page", type: :system do
     articles = features.all("article", count: 3)
     positions = articles.map { |article| article.evaluate_script("this.getBoundingClientRect().top") }
     expect(positions).to eq(positions.sort.uniq)
-    expect(find("section[aria-labelledby='printout-heading']").evaluate_script("this.getBoundingClientRect().bottom"))
-      .to be <= page.evaluate_script("window.innerHeight")
     articles.each do |article|
       expect(article.find("h3")).to be_visible
       expect(article.find("p").evaluate_script("this.getBoundingClientRect().left >= 0 && this.getBoundingClientRect().right <= window.innerWidth")).to be(true)

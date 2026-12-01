@@ -25,7 +25,7 @@ RSpec.describe "Flyers", type: :system do
 
   it "lets a visitor choose categories and request a flyer from the home page" do
     visit root_path
-    click_link "Create printout"
+    find("nav[aria-label='Main navigation']").click_link "Printout", exact: true
 
     expect(FlyerGenerator).to receive(:call).with(
       categories: contain_exactly(food.id.to_s, harm_reduction.id.to_s),

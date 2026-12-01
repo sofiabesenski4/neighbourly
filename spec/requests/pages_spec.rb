@@ -21,19 +21,13 @@ RSpec.describe "Pages", type: :request do
         expect(navigation.text).not_to include("Saved")
       end
 
-      it "explains paper guides and links directly to the printout builder" do
+      it "keeps the printout entry in the navigation without a paper guide section" do
         get root_path
 
         document = Nokogiri::HTML(response.body)
-        section = document.at_css("section[aria-labelledby='printout-heading']")
-        expect(section).not_to be_nil
-        expect(section.at_css("h2#printout-heading").text.squish).to eq("Prefer a paper copy?")
-        expect(section.text).to include("Choose categories and create your own resource guide.")
-        link = section.at_css("a[href='#{new_flyer_path}']")
-        expect(link.text.squish).to eq("Create printout")
-        expect(link.at_css("svg[aria-hidden='true'][stroke='currentColor']")).to be_present
-        expect(document.css("a[href='#{new_flyer_path}']").map { |item| item["data-turbo"] }.uniq).to eq(["false"])
-        expect(document.at_css("main").text).not_to include("Make a printable flyer", "save your printout template")
+        main = document.at_css("main")
+        expect(main.text).not_to include("Prefer a paper copy?", "Choose categories and create your own resource guide.", "Create printout")
+        expect(main.at_css("a[href='#{new_flyer_path}']")).to be_nil
       end
 
       it "explains the page purpose with one main heading" do
@@ -59,7 +53,7 @@ RSpec.describe "Pages", type: :request do
         expect(section.css("a").map { |link| [link.text.squish, link["href"]] })
           .to eq([["For myself", "/find-help/myself"], ["For someone else", "/find-help/someone-else"]])
         expect(document.css("main section").map { |item| item["aria-labelledby"] || item["aria-label"] })
-          .to eq(["home-heading", "find-help-heading", "Start a chat", "printout-heading", "community-heading"])
+          .to eq(["home-heading", "find-help-heading", "Start a chat", "community-heading"])
       end
 
       # "For myself" means little in a screen reader's list of links without the question.
