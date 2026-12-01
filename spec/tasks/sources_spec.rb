@@ -54,6 +54,16 @@ RSpec.describe "sources rake tasks" do
       expect(enriched).to eq([pending])
     end
 
+    it "catches up rows imported before their source started using AI" do
+      row = csv_source.documents.create!(title: "Row", content: "Row")
+      earlier = backed_service(csv_source.services, name: "Imported earlier", document: row)
+
+      expect { Rake::Task["sources:enrich"].invoke }.to output(/Enriching 3 services/).to_stdout.and output.to_stderr
+
+      expect(enriched).to contain_exactly(pending, earlier)
+      expect(earlier.reload.enrichment_requested).to be(true)
+    end
+
     it "skips services another run enriched after the task loaded them" do
       allow(ContentPipeline::Enricher).to receive(:new) do
         Service.where(id: [pending.id, failing.id]).update_all(enriched_at: Time.current)

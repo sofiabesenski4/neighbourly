@@ -142,6 +142,7 @@ module ContentPipeline
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
         service = document.service || back_new_service_with(document, chunk)
         @uploaded << document.id
+        request_enrichment(service)
         return waiting_service(service)
       end
 
@@ -173,6 +174,15 @@ module ContentPipeline
         document.update!(embedding: ContentPipeline::Embedder.embed(document.content)) if document.embedding.nil?
         write_service(document, chunk)
       end
+    end
+
+    # A source that started using AI after this row was imported asks for its
+    # service to be filled in, once, on behalf of whoever uploaded the row.
+    def request_enrichment(service)
+      return unless @source.enrich_documents? && service && !service.enrichment_requested? && service.enriched_at.nil?
+
+      service.lock!.request_enrichment(by: @confirmed_by)
+      service.save!
     end
 
     def waiting_service(service)

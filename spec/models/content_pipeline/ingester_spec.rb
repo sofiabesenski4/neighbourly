@@ -153,6 +153,15 @@ RSpec.describe ContentPipeline::Ingester do
         expect(source.services).to all(be_awaiting_enrichment)
       end
 
+      it "queues enrichment for unchanged rows once the source starts using AI" do
+        source.update!(enrich_documents: false)
+        ingester.ingest(csv)
+        source.update!(enrich_documents: true)
+
+        expect { described_class.new(source).ingest(csv) }.to have_enqueued_job(EnrichServiceJob).exactly(2).times
+        expect(source.services).to all(be_awaiting_enrichment)
+      end
+
       it "queues no enrichment when the source did not opt in" do
         source.update!(enrich_documents: false)
 
