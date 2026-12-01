@@ -35,7 +35,7 @@ module ContentPipeline
       Rails.logger.info "[ContentPipeline] Parsed #{chunks.size} chunks from #{@source.name}"
 
       waiting = []
-      @uploaded = []
+      @uploaded = Set.new
       one_import_at_a_time do
         chunks.each_with_index do |chunk, index|
           service = upsert_document(chunk)
@@ -69,12 +69,16 @@ module ContentPipeline
     def confirm_uploaded
       return if @confirmed_by.nil? || @uploaded.empty?
 
-      ServiceDocument.current.where(service_id: ServiceDocument.where(document_id: @uploaded).select(:service_id))
-        .includes(service: :service_documents).find_each do |link|
-        backing = link.service.service_documents.reject { |version| version.submitted_via == "ai" }.last
-        next unless backing && @uploaded.include?(backing.document_id)
+      Service.where(id: ServiceDocument.where(document_id: @uploaded.to_a).select(:service_id)).find_each do |service|
+        # Locked, as AI's version is written under the same lock, so the
+        # sign-off lands on whichever version is current once AI is done.
+        service.with_lock do
+          link = service.current_service_document
+          backing = service.service_documents.reject { |version| version.submitted_via == "ai" }.last
+          next unless link && backing && @uploaded.include?(backing.document_id)
 
-        link.update_columns(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
+          link.update_columns(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
+        end
       end
     end
 
