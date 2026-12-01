@@ -36,6 +36,7 @@ class OrganizationsController < ApplicationController
   def update
     authorize @organization
     if @organization.update(organization_params)
+      flash[:alert] = restate_failure if @organization.saved_change_to_name? && !restate(@organization.services)
       redirect_to @organization, notice: "Organization '#{@organization.name}' was updated."
     else
       render :edit, status: :unprocessable_entity
@@ -44,11 +45,24 @@ class OrganizationsController < ApplicationController
 
   def destroy
     authorize @organization
+    services = @organization.services.to_a
     @organization.destroy!
+    flash[:alert] = restate_failure if !restate(services.each(&:reload))
     redirect_to organizations_path, notice: "Organization '#{@organization.name}' was deleted. Its services were kept.", status: :see_other
   end
 
   private
+
+  # A service says which organization offers it, so each one gets a new
+  # version naming it as it is now, and chat finds it by that. True when
+  # every one was saved.
+  def restate(services)
+    services.map { |service| service.restate(by: current_user) }.all?
+  end
+
+  def restate_failure
+    "Some of its services couldn't be updated for chat. Save each of them again to retry."
+  end
 
   def set_organization
     @organization = Organization.find(params[:id])

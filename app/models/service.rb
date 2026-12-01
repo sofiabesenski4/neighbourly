@@ -164,6 +164,24 @@ class Service < ApplicationRecord
     back_with!(version, via: via, by: by)
   end
 
+  # Something the service names changed outside its own form, like its
+  # organization's name, so its current version no longer says what it
+  # does. A new version does, credited to whoever made the change. It keeps
+  # the sign-off on the version it replaces as it was, since nothing the
+  # sign-off vouched for changed. Returns false when the version can't be
+  # saved.
+  def restate(by:)
+    transaction do
+      lock!
+      previous = current_service_document
+      link = add_version!(via: "form", by: by)
+      link.update!(previous.attributes.slice("confirmed_at", "confirmed_by_id", "confirmation_method")) if previous&.confirmed_at
+      true
+    end
+  rescue ActiveRecord::RecordNotSaved, ActiveRecord::RecordInvalid
+    false
+  end
+
   # What a document of the service says: its name, its details, and whether
   # it is closed, so the same details always read the same and are embedded
   # the same.
