@@ -142,8 +142,7 @@ module ContentPipeline
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
         service = document.service || back_new_service_with(document, chunk)
         @uploaded << document.id
-        request_enrichment(service)
-        return waiting_service(service)
+        return waiting_service(request_enrichment(service))
       end
 
       # A row that backs a service is kept as it was, as a record of what the
@@ -178,11 +177,22 @@ module ContentPipeline
 
     # A source that started using AI after this row was imported asks for its
     # service to be filled in, once, on behalf of whoever uploaded the row.
+    # Returns the service, or nil when it was deleted meanwhile, so the rest
+    # of the upload still goes in.
     def request_enrichment(service)
-      return unless @source.enrich_documents? && service && !service.enrichment_requested? && service.enriched_at.nil?
+      return service unless @source.enrich_documents? && service
 
-      service.lock!.request_enrichment(by: @confirmed_by)
-      service.save!
+      # Checked under the lock, so AI finishing, or someone asking for it,
+      # meanwhile isn't overwritten.
+      service.with_lock do
+        next if service.enrichment_requested? || service.enriched_at
+
+        service.request_enrichment(by: @confirmed_by)
+        service.save!
+      end
+      service
+    rescue ActiveRecord::RecordNotFound
+      nil
     end
 
     def waiting_service(service)

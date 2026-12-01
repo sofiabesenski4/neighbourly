@@ -149,6 +149,21 @@ RSpec.describe "Organizations", type: :request do
       expect(service.documents.count).to eq(2)
     end
 
+    it "still gives the other services their versions when one can't be saved" do
+      other = backed_service(Source.form_entry_source.services, name: "Night shelter", organization: organization,
+        document: Source.form_entry_source.documents.create!(title: "Night shelter", content: "Name: Night shelter"))
+      allow_any_instance_of(Service).to receive(:lock!).and_wrap_original do |original, *arguments|
+        raise ActiveRecord::RecordNotFound if original.receiver.id == service.id
+
+        original.call(*arguments)
+      end
+
+      patch organization_path(organization), params: {organization: {name: "Our Place"}}
+
+      expect(flash[:alert]).to include("couldn't be updated for chat")
+      expect(other.reload.document.content).to include("Offered by: Our Place")
+    end
+
     it "adds no versions when the name stays the same" do
       expect { patch organization_path(organization), params: {organization: {description: "Drop-in centre."}} }
         .not_to change(Document, :count)

@@ -162,6 +162,20 @@ RSpec.describe ContentPipeline::Ingester do
         expect(source.services).to all(be_awaiting_enrichment)
       end
 
+      it "still brings in the rest of an upload when a service is deleted as AI is asked to fill it in" do
+        source.update!(enrich_documents: false)
+        ingester.ingest(csv)
+        source.update!(enrich_documents: true)
+        deleted = source.documents.find_by!(title: "Harbour Meals").service
+        allow_any_instance_of(Service).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+          Service.find_by(id: deleted.id)&.destroy! if original.receiver.id == deleted.id
+          original.call(*args, &block)
+        end
+
+        expect { described_class.new(source).ingest(csv + "Breakfast Club,9 Wharf St\n") }.to have_enqueued_job(EnrichServiceJob).exactly(2).times
+        expect(source.services.reload.map(&:name)).to contain_exactly("Northside Shelter", "Breakfast Club")
+      end
+
       it "queues no enrichment when the source did not opt in" do
         source.update!(enrich_documents: false)
 

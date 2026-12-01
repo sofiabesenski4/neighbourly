@@ -178,7 +178,9 @@ class Service < ApplicationRecord
       link.update!(previous.attributes.slice("confirmed_at", "confirmed_by_id", "confirmation_method")) if previous&.confirmed_at
       true
     end
-  rescue ActiveRecord::RecordNotSaved, ActiveRecord::RecordInvalid
+  # A service deleted meanwhile, or linked by someone else at the same time,
+  # counts as not saved too, so the rest still get their versions.
+  rescue ActiveRecord::RecordNotSaved, ActiveRecord::RecordInvalid, ActiveRecord::RecordNotFound, ActiveRecord::RecordNotUnique
     false
   end
 
