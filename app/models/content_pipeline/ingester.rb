@@ -14,7 +14,7 @@ module ContentPipeline
     CLEARED_ADDRESS_FIELDS = %i[street_address city province postal_code country].index_with(nil).freeze
 
     # confirmed_by is the person uploading the content. Everything their
-    # upload brings in counts as confirmed by them, changed or not.
+    # upload brings in counts as signed off by them, changed or not.
     def initialize(source, confirmed_by: nil)
       @source = source
       @confirmed_by = confirmed_by
@@ -36,18 +36,17 @@ module ContentPipeline
       Rails.logger.info "[ContentPipeline] Parsed #{chunks.size} chunks from #{@source.name}"
 
       written = []
-      rows = []
+      @uploaded = []
       one_import_at_a_time do
         chunks.each_with_index do |chunk, index|
           document = upsert_document(chunk)
           written << document if document
-          rows << chunk[:external_id]
           Rails.logger.info "[ContentPipeline] Embedded chunk #{index + 1}/#{chunks.size}"
         end
       ensure
         # Rows saved before a later row fails are kept, so they are enriched
         # and confirmed too.
-        confirm_uploaded(rows)
+        confirm_uploaded
         enqueue_enrichment(written) if @source.enrich_documents?
       end
       @source.update!(last_fetched_at: Time.current)
@@ -64,11 +63,13 @@ module ContentPipeline
 
     private
 
-    def confirm_uploaded(external_ids)
-      return if @confirmed_by.nil? || external_ids.empty?
+    # Signs off each version this upload wrote or sent again unchanged, while
+    # it is still current. A service now backed by something newer, like a
+    # later form entry or another import's version, isn't vouched for by it.
+    def confirm_uploaded
+      return if @confirmed_by.nil? || @uploaded.empty?
 
-      @source.services.joins(:current_service_document)
-        .where(service_documents: {document_id: @source.documents.where(external_id: external_ids).select(:id)})
+      ServiceDocument.current.where(document_id: @uploaded)
         .update_all(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
     end
 
@@ -131,6 +132,7 @@ module ContentPipeline
       # page chunks are always written: their metadata doesn't hold their text.
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
         write_service(document, chunk) if document.service.nil?
+        @uploaded << document.id
         return document.enriched_at? ? nil : document
       end
 
@@ -152,6 +154,7 @@ module ContentPipeline
         document.save_with_category_names!(chunk[:categories] || [])
         write_service(document, chunk, service: previous&.service)
       end
+      @uploaded << document.id if chunk[:service]
       document
     end
 

@@ -318,7 +318,7 @@ RSpec.describe ContentPipeline::Ingester do
         it "confirms every service an upload brings in, as the person uploading it" do
           uploader = User.create!(email: "uploader@example.com", password: "password123")
           ingester.ingest(csv)
-          expect(source.services.pluck(:confirmed_at)).to all(be_nil)
+          expect(source.services.map(&:confirmed_at)).to all(be_nil)
           service = source.documents.find_by!(external_id: "1").service
           service.confirm!(by: User.create!(email: "checker@example.com", password: "password123"), method: "phone")
 
@@ -328,8 +328,9 @@ RSpec.describe ContentPipeline::Ingester do
           expect(service.reload.confirmed_at).to be > 12.hours.from_now
         end
 
-        # Nobody has checked what a changed row now says.
-        it "clears a service's confirmation when a detail it vouched for changes, and keeps it otherwise" do
+        # Nobody has checked what a changed row now says. A refresh from the
+        # source's URL signs off nothing.
+        it "keeps a sign-off while its row is unchanged, and starts a changed row's version unconfirmed" do
           ingester.ingest(csv)
           service = source.documents.find_by!(external_id: "1").service
           service.confirm!(by: User.create!(email: "checker@example.com", password: "password123"), method: "phone")
@@ -337,12 +338,21 @@ RSpec.describe ContentPipeline::Ingester do
           described_class.new(source).ingest(csv)
           expect(service.reload.confirmation_method).to eq("phone")
 
-          # The row reads differently, but names the same organization and details.
-          described_class.new(source).ingest(csv.sub("Meals,Harbourside Society", "Meals,harbourside  SOCIETY"))
-          expect(service.reload.confirmation_method).to eq("phone")
-
           described_class.new(source).ingest(csv.sub("250-555-0101", "250-555-0199"))
           expect(service.reload).to have_attributes(confirmed_at: nil, confirmed_by: nil, confirmation_method: nil)
+          expect(service.service_documents.first.confirmation_method).to eq("phone")
+        end
+
+        # An admin's form entry is newer than the row, so an upload of the old row doesn't vouch for it.
+        it "doesn't sign off a service an admin has since changed through the form" do
+          ingester.ingest(csv)
+          service = source.documents.find_by!(external_id: "1").service
+          service.submit({hours: "Noon"}, by: nil)
+          uploader = User.create!(email: "uploader@example.com", password: "password123")
+
+          described_class.new(source, confirmed_by: uploader).ingest(csv)
+
+          expect(service.reload).to have_attributes(confirmed_by: nil, hours: "Noon")
         end
 
         it "keeps a service's coordinates when its row changes elsewhere" do

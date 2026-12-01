@@ -7,7 +7,7 @@ class ServicesController < ApplicationController
     authorize Service
     @sort = Service::SORTS.key?(params[:sort]) ? params[:sort] : "name"
     @direction = (params[:direction] == "desc") ? "desc" : "asc"
-    @services = policy_scope(Service).sorted_by(@sort, @direction).includes(:organization, :categories, :address)
+    @services = policy_scope(Service).sorted_by(@sort, @direction).includes(:organization, :categories, :address, :current_service_document)
   end
 
   def show
@@ -52,11 +52,14 @@ class ServicesController < ApplicationController
   def confirm
     authorize @service, :update?
     how = params[:confirmation_method]
-    if Service::CHECKING_METHODS.key?(how)
-      @service.confirm!(by: current_user, method: how)
+    if @service.document.nil?
+      redirect_to @service, alert: "Submit its details through the form first, so there is a version to confirm."
+    elsif !Service::CHECKING_METHODS.key?(how)
+      redirect_to @service, alert: "Choose how you confirmed the details."
+    elsif @service.confirm!(by: current_user, method: how, version: params[:document_id])
       redirect_to @service, notice: "Service '#{@service.name}' was confirmed #{Service::CONFIRMATION_METHODS[how]}."
     else
-      redirect_to @service, alert: "Choose how you confirmed the details."
+      redirect_to @service, alert: "Its details changed while you were checking them. Check the new details, then confirm again."
     end
   end
 

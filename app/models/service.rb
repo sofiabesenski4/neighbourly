@@ -15,9 +15,6 @@ class Service < ApplicationRecord
 
   belongs_to :organization, optional: true
   belongs_to :source
-  # Who last confirmed the details were right. Removing their account keeps
-  # the confirmation, without who made it.
-  belongs_to :confirmed_by, class_name: "User", optional: true
   has_and_belongs_to_many :categories, -> { order(:name) }
   # Declared first, so a deleted service's documents leave search before
   # their links to it are gone.
@@ -43,20 +40,19 @@ class Service < ApplicationRecord
     "website" => "from its website",
     "in_person" => "in person",
     "email" => "by email",
-    "upload" => "from an upload"
+    "upload" => "from an upload",
+    "form" => "through the services form"
   }.freeze
-  # The ways someone can choose on a service's page. An upload confirms the
-  # services it brings in on its own.
-  CHECKING_METHODS = CONFIRMATION_METHODS.except("upload").freeze
+  # The ways someone can choose on a service's page. Submitting an upload or
+  # the services form signs off what was submitted on its own.
+  CHECKING_METHODS = CONFIRMATION_METHODS.except("upload", "form").freeze
 
   validates :name, presence: true
-  validates :confirmation_method, inclusion: {in: CONFIRMATION_METHODS.keys}, allow_nil: true
 
-  # What a confirmation vouches for. Once one of these changes, nobody has
-  # checked the new value, so the confirmation no longer holds. The same rule
-  # as a re-import of a changed row.
-  CONFIRMED_DETAILS = %w[name description hours phone email website additional_details].freeze
-  before_save :forget_confirmation, if: :confirmed_details_changed?
+  # A sign-off vouches for one version of the details, so it lives on the
+  # link to that version's document. A new version starts unconfirmed,
+  # unless whoever submitted it signs it off.
+  delegate :confirmed_at, :confirmed_by, :confirmation_method, to: :current_service_document, allow_nil: true
   after_create :link_first_document
   validate :additional_details_is_an_object
 
@@ -77,20 +73,27 @@ class Service < ApplicationRecord
     "organization" => "LOWER(organizations.name)",
     "city" => "LOWER(addresses.city)",
     "updated" => "services.updated_at",
-    "confirmed" => "services.confirmed_at"
+    "confirmed" => "service_documents.confirmed_at"
   }.freeze
 
   # Sorted by one of SORTS, then by name. Anything unknown sorts by name.
   def self.sorted_by(column, direction)
     expression = SORTS.fetch(column.to_s, SORTS["name"])
     direction = (direction.to_s == "desc") ? "DESC" : "ASC"
-    left_joins(:organization, :address)
+    left_joins(:organization, :address, :current_service_document)
       .order(Arel.sql("#{expression} #{direction} NULLS LAST"), Arel.sql("LOWER(services.name)"), :id)
   end
 
-  # Records that someone checked the details just now, and how.
-  def confirm!(by:, method:)
-    update!(confirmed_at: Time.current, confirmed_by: by, confirmation_method: method)
+  # Records that someone checked its current details just now, and how.
+  # version is the document they checked. When another version replaced it
+  # meanwhile, nothing is signed off, and false is returned.
+  def confirm!(by:, method:, version: nil)
+    with_lock do
+      link = current_service_document
+      next false if link.nil? || (version && link.document_id != version.to_i)
+
+      link.confirm!(by: by, method: method)
+    end
   end
 
   # When and how it was last confirmed, like "Nov 20, 2026 by phone", or nil
@@ -134,8 +137,9 @@ class Service < ApplicationRecord
   # Saves details submitted through the services form. A submission that
   # changes what the service says becomes a new version of it, a record of
   # who said what. Submitting the details it already has adds no version,
-  # so it stays the same and is searched the same. Returns false, with
-  # errors, when the details or the version can't be saved.
+  # so it stays the same and is searched the same. Either way, whoever
+  # submitted it signs off what it says. Returns false, with errors, when
+  # the details or the version can't be saved.
   def submit(attributes, by:)
     transaction do
       # Locking reloads the service, so a change saved since the form was
@@ -145,6 +149,7 @@ class Service < ApplicationRecord
       assign_attributes(attributes)
       save!
       add_version!(via: "form", by: by) if snapshot_text != before || document.nil?
+      confirm!(by: by, method: "form") if by
       true
     end
   rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotSaved => e
@@ -206,19 +211,6 @@ class Service < ApplicationRecord
   end
 
   private
-
-  # Confirming saves only the confirmation, which this leaves alone.
-  def confirmed_details_changed?
-    return false if confirmed_at.nil? || confirmed_at_changed?
-
-    CONFIRMED_DETAILS.any? { |name| attribute_changed?(name) } || address&.changed_for_autosave? || false
-  end
-
-  def forget_confirmation
-    self.confirmed_at = nil
-    self.confirmed_by = nil
-    self.confirmation_method = nil
-  end
 
   # Its documents are kept as a record, but nothing they say can be found
   # once the service is gone.

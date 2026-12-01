@@ -7,7 +7,10 @@ RSpec.describe "Services", type: :request do
   let(:user) { User.create!(email: "services-member@example.com", password: "password123") }
   let(:organization) { Organization.create!(name: "Our Place Society") }
   let(:meals) { Category.create!(name: "Meals") }
-  let(:service) { Source.form_entry_source.services.create!(name: "Community lunch", organization: organization) }
+  let(:service) do
+    Source.form_entry_source.services.create!(name: "Community lunch", organization: organization,
+      document: Source.form_entry_source.documents.create!(title: "Community lunch", content: "Name: Community lunch"))
+  end
 
   # A service's form submissions are documents, embedded as they are saved.
   before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
@@ -94,6 +97,7 @@ RSpec.describe "Services", type: :request do
     end
 
     it "keeps the service as it was when its document can't be embedded" do
+      service
       allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
 
       patch service_path(service), params: {service: {hours: "Daily"}}
@@ -112,6 +116,18 @@ RSpec.describe "Services", type: :request do
 
       expect(imported.reload.document.source).to eq(Source.form_entry_source)
       expect(imported.document.cited_source).to eq(source)
+    end
+
+    it "counts every submission as a sign-off through the form, changed or not" do
+      post services_path, params: {service: {name: "Community lunch"}}
+      created = Service.last
+      expect(created).to have_attributes(confirmed_by: admin, confirmation_method: "form")
+
+      created.confirm!(by: admin, method: "phone")
+      patch service_path(created), params: {service: {name: "Community lunch"}}
+
+      expect(created.reload).to have_attributes(confirmed_by: admin, confirmation_method: "form")
+      expect(created.documents.count).to eq(1)
     end
 
     it "shows the form again when the name is missing" do
@@ -146,8 +162,21 @@ RSpec.describe "Services", type: :request do
       expect(response.body).to include("by phone by services-admin@example.com")
     end
 
+    it "signs off only the version that was checked, not one that replaced it meanwhile" do
+      checked = service.document
+      service.submit({hours: "Daily"}, by: nil)
+
+      post confirm_service_path(service), params: {confirmation_method: "phone", document_id: checked.id}
+
+      expect(flash[:alert]).to include("Its details changed while you were checking them")
+      expect(service.reload.confirmation_method).to be_nil
+
+      get service_path(service)
+      expect(Nokogiri::HTML(response.body).at_css("input[name=document_id]")["value"]).to eq(service.document.id.to_s)
+    end
+
     it "doesn't confirm without knowing how the details were checked" do
-      ["guess", "upload"].each do |how|
+      ["guess", "upload", "form"].each do |how|
         post confirm_service_path(service), params: {confirmation_method: how}
 
         expect(flash[:alert]).to eq("Choose how you confirmed the details.")

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_21_000100) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_21_000200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -281,6 +281,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000100) do
     t.datetime "superseded_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.datetime "confirmed_at"
+    t.bigint "confirmed_by_id"
+    t.string "confirmation_method"
+    t.index ["confirmed_by_id"], name: "index_service_documents_on_confirmed_by_id"
     t.index ["document_id"], name: "index_service_documents_on_document_id"
     t.index ["service_id"], name: "index_service_documents_on_current_service", unique: true, where: "current"
     t.index ["service_id"], name: "index_service_documents_on_service_id"
@@ -300,10 +304,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000100) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "additional_details", default: {}, null: false
-    t.datetime "confirmed_at"
-    t.string "confirmation_method"
-    t.bigint "confirmed_by_id"
-    t.index ["confirmed_by_id"], name: "index_services_on_confirmed_by_id"
     t.index ["organization_id"], name: "index_services_on_organization_id"
     t.index ["source_id"], name: "index_services_on_source_id"
   end
@@ -506,10 +506,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_000100) do
   add_foreign_key "reports", "users"
   add_foreign_key "service_documents", "documents", on_delete: :cascade
   add_foreign_key "service_documents", "services", on_delete: :cascade
+  add_foreign_key "service_documents", "users", column: "confirmed_by_id", on_delete: :nullify
   add_foreign_key "service_documents", "users", column: "submitted_by_id", on_delete: :nullify
   add_foreign_key "services", "organizations", on_delete: :nullify
   add_foreign_key "services", "sources", on_delete: :cascade
-  add_foreign_key "services", "users", column: "confirmed_by_id", on_delete: :nullify
   add_foreign_key "solid_queue_batch_executions", "solid_queue_batches", column: "batch_id", on_delete: :cascade
   add_foreign_key "solid_queue_batch_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade
   add_foreign_key "solid_queue_blocked_executions", "solid_queue_jobs", column: "job_id", on_delete: :cascade

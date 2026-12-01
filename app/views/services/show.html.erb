@@ -40,6 +40,8 @@
       </p>
       <% if policy(@service).update? %>
         <%= form_with url: confirm_service_path(@service), method: :post, class: "flex flex-wrap items-end gap-3" do |form| %>
+          <%# The version shown here, so a newer one isn't signed off by mistake. %>
+          <%= hidden_field_tag :document_id, @service.document&.id %>
           <div class="min-w-0 space-y-1">
             <%= form.label :confirmation_method, "How did you check the details are right?", class: "admin-label" %>
             <%= form.select :confirmation_method, Service::CHECKING_METHODS.map { |key, wording| [wording.capitalize, key] },

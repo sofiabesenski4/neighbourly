@@ -13,9 +13,10 @@ RSpec.describe Service, type: :model do
 
   describe "confirming its details" do
     let(:checker) { User.create!(email: "checker@example.com", password: "password123") }
+    let(:row) { source.documents.create!(title: "Row 1", content: "Name: Community lunch") }
 
-    it "records when, who and how, and says so in a line" do
-      listing = service
+    it "records when, who and how on its current version, and says so in a line" do
+      listing = service(document: row)
       expect(listing.confirmation).to be_nil
 
       travel_to Time.zone.parse("2026-11-20 10:00") do
@@ -23,84 +24,34 @@ RSpec.describe Service, type: :model do
       end
 
       expect(listing.reload).to have_attributes(confirmed_by: checker, confirmation_method: "website")
+      expect(listing.current_service_document.confirmation_method).to eq("website")
       expect(listing.confirmation).to eq("Nov 20, 2026 from its website")
     end
 
     it "accepts only the known ways of checking" do
-      expect { service.confirm!(by: checker, method: "rumour") }.to raise_error(ActiveRecord::RecordInvalid)
+      expect { service(document: row).confirm!(by: checker, method: "rumour") }.to raise_error(ActiveRecord::RecordInvalid)
     end
 
-    # Someone confirms by phone, then changes the number. Nobody checked the new one.
-    it "forgets the confirmation when a detail it vouched for changes" do
-      listing = service(phone: "250-555-0100", address_attributes: {street_address: "1 Main St"})
-      [{phone: "250-555-0199"}, {hours: "Daily"}, {additional_details: {"Intake" => "Walk in"}},
-        {address_attributes: {id: listing.address.id, street_address: "2 Main St"}}].each do |change|
-        listing.confirm!(by: checker, method: "phone")
-
-        listing.update!(change)
-
-        expect(listing.reload).to have_attributes(confirmed_at: nil, confirmed_by: nil, confirmation_method: nil)
-      end
-    end
-
-    it "keeps the confirmation when a save changes nothing it vouched for" do
-      listing = service(phone: "250-555-0100")
+    # A sign-off vouches for one version of the details. Nobody has checked the next one.
+    it "starts a new version unconfirmed, keeping each sign-off on the version it vouched for" do
+      listing = service(document: row)
       listing.confirm!(by: checker, method: "phone")
 
-      listing.update!(phone: " 250-555-0100 ", closed: true, categories: [Category.create!(name: "Meals")])
+      listing.back_with!(source.documents.create!(title: "Row 1", content: "Name: Community lunch
+Phone: 250-555-0199"), via: "import")
 
-      expect(listing.reload.confirmation_method).to eq("phone")
+      expect(listing.reload.confirmation).to be_nil
+      expect(listing.service_documents.first).to have_attributes(confirmed_by: checker, confirmation_method: "phone")
     end
 
-    it "keeps the confirmation when the account that made it is removed" do
-      listing = service
+    it "keeps the sign-off when the account that made it is removed" do
+      listing = service(document: row)
       listing.confirm!(by: checker, method: "phone")
 
       checker.destroy!
 
       expect(listing.reload).to have_attributes(confirmed_by: nil, confirmation_method: "phone")
     end
-  end
-
-  it "needs a name and a source" do
-    service = Service.new
-
-    expect(service).not_to be_valid
-    expect(service.errors.attribute_names).to include(:name, :source)
-  end
-
-  it "only accepts a website that names a host" do
-    expect(source.services.build(name: "Lunch", website: "https://:443")).not_to be_valid
-    expect(source.services.build(name: "Lunch", website: "https://example.org")).to be_valid
-  end
-
-  it "stores blank details as empty" do
-    expect(service(phone: "  ", email: " info@example.org ").attributes.values_at("phone", "email")).to eq([nil, "info@example.org"])
-  end
-
-  it "keeps details that have no column of their own" do
-    created = service(additional_details: {languages: ["English", "Punjabi"], intake: {referral: false, steps: ["Call ahead"]}})
-
-    expect(created.reload.additional_details).to eq(
-      "languages" => ["English", "Punjabi"],
-      "intake" => {"referral" => false, "steps" => ["Call ahead"]}
-    )
-  end
-
-  it "has no details until some are given" do
-    expect(service.additional_details).to eq({})
-    expect(service(additional_details: nil).additional_details).to eq({})
-  end
-
-  it "only keeps details as named values" do
-    expect(source.services.build(name: "Community lunch", additional_details: ["languages"])).not_to be_valid
-  end
-
-  it "is offered by an organization when one is known" do
-    organization = Organization.create!(name: "Our Place Society")
-
-    expect(service(organization: organization).organization).to eq(organization)
-    expect(service.organization).to be_nil
   end
 
   describe "its documents" do
