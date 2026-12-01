@@ -204,6 +204,24 @@ class Service < ApplicationRecord
     enrichment_requested? && enriched_at.nil?
   end
 
+  # The services form sends additional details as rows of a name and what it
+  # says, in place of the ones the service has. A row left as it was keeps
+  # its value as stored, like a yes or no, or a list from an import. A row
+  # with no name or nothing to say is dropped.
+  def additional_detail_rows=(rows)
+    rows = rows.to_h.values unless rows.is_a?(Array)
+    stored = additional_details
+    self.additional_details = rows.each_with_object({}) do |row, details|
+      row = row.to_h.with_indifferent_access
+      key = row[:key].to_s.squish
+      value = row[:value].to_s.gsub(/\r\n?/, "\n").strip
+      next if key.blank? || value.blank?
+
+      unchanged = stored.key?(key) && ApplicationController.helpers.service_detail_text(stored[key]) == value
+      details[key] = unchanged ? stored[key] : value
+    end
+  end
+
   # A moderator removed it after a report.
   def removed?
     removed_at.present?

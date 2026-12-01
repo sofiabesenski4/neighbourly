@@ -38,3 +38,6 @@ application.register("response-sync", ResponseSyncController);
 
 import CitationsController from "./citations_controller";
 application.register("citations", CitationsController);
+
+import DetailRowsController from "./detail_rows_controller";
+application.register("detail-rows", DetailRowsController);
