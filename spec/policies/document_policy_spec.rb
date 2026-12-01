@@ -5,7 +5,6 @@ RSpec.describe DocumentPolicy do
   let(:regular_user) { User.create!(email: "user@example.com", password: "password123", admin: false) }
   let(:source) { Source.form_entry_source }
   let(:document) {
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
     source.documents.create!(content: "test", title: "Test Resource")
   }
 
@@ -46,10 +45,6 @@ RSpec.describe DocumentPolicy do
   end
 
   describe "Scope" do
-    before do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-    end
-
     let!(:form_document) { source.documents.create!(content: "form doc", title: "Form Resource") }
     let!(:csv_source) { Source.create!(name: "Directory", url: "https://example.com", source_type: "csv") }
     let!(:csv_document) { csv_source.documents.create!(content: "csv doc", external_id: "1") }

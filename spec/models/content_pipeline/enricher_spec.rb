@@ -12,7 +12,7 @@ RSpec.describe ContentPipeline::Enricher do
       external_id: "1", metadata: {"Program Name" => "Harbour Meals", "Address" => "100 Harbour St"})
   end
   let(:service) do
-    source.services.create!(name: "Harbour Meals", document: document, enrichment_requested: true,
+    backed_service(source.services, name: "Harbour Meals", document: document, enrichment_requested: true,
       description: "Hot lunches.", additional_details: {"Notes" => "Bring a bowl"},
       address_attributes: {street_address: "100 Harbour St"})
   end
@@ -23,16 +23,13 @@ RSpec.describe ContentPipeline::Enricher do
      ages: "", languages: "English, French", intake: "Walk in", cost: "Free"}
   end
   let(:reply) { answer.to_json }
-  let(:chat) { instance_double(RubyLLM::Chat) }
+  let(:chat) { stub_model_reply { reply } }
 
   before do
     Category.create!(name: "Meals")
     Category.create!(name: "Food Banks")
     Category.create!(name: "Shelters")
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.25))
-    allow(RubyLLM).to receive(:chat).and_return(chat)
-    allow(chat).to receive_messages(with_instructions: chat, with_schema: chat)
-    allow(chat).to receive(:ask) { instance_double(RubyLLM::Message, content: reply) }
+    chat
   end
 
   it "marks the service enriched" do

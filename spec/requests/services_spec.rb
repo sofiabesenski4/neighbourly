@@ -8,12 +8,11 @@ RSpec.describe "Services", type: :request do
   let(:organization) { Organization.create!(name: "Our Place Society") }
   let(:meals) { Category.create!(name: "Meals") }
   let(:service) do
-    Source.form_entry_source.services.create!(name: "Community lunch", organization: organization,
+    backed_service(Source.form_entry_source.services, name: "Community lunch", organization: organization,
       document: Source.form_entry_source.documents.create!(title: "Community lunch", content: "Name: Community lunch"))
   end
 
   # A service's form submissions are documents, embedded as they are saved.
-  before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
 
   it "is closed to regular accounts" do
     sign_in user
@@ -110,7 +109,7 @@ RSpec.describe "Services", type: :request do
     # A form version belongs to Form Entries, but chat still points to where the service came from.
     it "keeps citing an imported service's own source once it is changed through the form" do
       source = Source.create!(name: "Victoria directory", url: "https://example.org/directory", source_type: "csv")
-      imported = source.services.create!(name: "Harbour Lunch", document: source.documents.create!(title: "Row", content: "Row"))
+      imported = backed_service(source.services, name: "Harbour Lunch", document: source.documents.create!(title: "Row", content: "Row"))
 
       patch service_path(imported), params: {service: {hours: "Daily"}}
 
@@ -152,7 +151,6 @@ RSpec.describe "Services", type: :request do
     end
 
     it "shows a service and where it came from" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
       service.back_with!(document, via: "import")
       service.update!(phone: "250-555-0100")
@@ -199,7 +197,6 @@ RSpec.describe "Services", type: :request do
     end
 
     it "says when a moderator removed the service's row after a report" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
       service.back_with!(document, via: "import")
 
@@ -295,10 +292,9 @@ RSpec.describe "Services", type: :request do
     end
 
     it "names where an imported service came from without linking to admin-only pages" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Victoria directory", source_type: "csv")
       row = source.documents.create!(title: "Lunch row", content: "Lunch")
-      imported = source.services.create!(name: "Imported lunch", organization: organization, document: row)
+      imported = backed_service(source.services, name: "Imported lunch", organization: organization, document: row)
 
       get service_path(imported)
 
@@ -307,9 +303,8 @@ RSpec.describe "Services", type: :request do
     end
 
     it "closes an imported service rather than deleting it" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
       source = Source.create!(name: "Victoria directory", source_type: "csv")
-      imported = source.services.create!(name: "Imported lunch", organization: organization,
+      imported = backed_service(source.services, name: "Imported lunch", organization: organization,
         document: source.documents.create!(title: "Lunch row", content: "Lunch"))
 
       get service_path(imported)

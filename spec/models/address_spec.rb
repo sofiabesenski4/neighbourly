@@ -6,8 +6,6 @@ require "rails_helper"
 RSpec.describe Address, type: :model do
   let(:source) { Source.create!(name: "Test", url: "https://example.com", source_type: "csv") }
 
-  before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
-
   def resource(**details)
     document = source.documents.build(content: "Resource")
     document.assign_address(**details)

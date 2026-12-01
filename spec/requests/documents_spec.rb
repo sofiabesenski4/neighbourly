@@ -11,8 +11,6 @@ RSpec.describe "Documents", type: :request do
   let(:source) { Source.create!(name: "Directory", source_type: "csv") }
   let(:document) { source.documents.create!(title: "Test Shelter", content: "Name: Test Shelter\nCity: Victoria") }
 
-  before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
-
   it "has no form of its own, since the services form adds documents" do
     expect(Rails.application.routes.url_helpers).not_to respond_to(:new_document_path, :edit_document_path)
   end
@@ -20,7 +18,7 @@ RSpec.describe "Documents", type: :request do
   describe "GET /documents/:id" do
     it "shows an admin what the document says, and the service it backs" do
       sign_in admin
-      service = source.services.create!(name: "Test Shelter", document: document)
+      service = backed_service(source.services, name: "Test Shelter", document: document)
 
       get document_path(document)
 
@@ -50,7 +48,7 @@ RSpec.describe "Documents", type: :request do
 
       # It is the service's record of where its details came from.
       it "keeps a document that backs a service" do
-        source.services.create!(name: "Test Shelter", document: document)
+        backed_service(source.services, name: "Test Shelter", document: document)
 
         expect { delete document_path(document) }.not_to change(Document, :count)
         expect(response).to redirect_to(document_path(document))

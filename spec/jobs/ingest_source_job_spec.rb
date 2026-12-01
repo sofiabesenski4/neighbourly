@@ -8,10 +8,6 @@ RSpec.describe IngestSourceJob do
     Source.create!(name: "Drop-in Centres", source_type: "csv", enrich_documents: true, upload_content: csv, ingestion_status: :pending)
   end
 
-  before do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-  end
-
   it "ingests the upload into documents" do
     expect { described_class.perform_now(source) }.to change(source.documents, :count).by(2)
   end
@@ -100,6 +96,7 @@ RSpec.describe IngestSourceJob do
 
     it "clears the previous error when retried" do
       expect { described_class.perform_now(source) }.to raise_error(ActiveRecord::RecordNotSaved)
+      # The embedding service is back.
       allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
 
       described_class.perform_now(source)

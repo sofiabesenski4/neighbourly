@@ -182,8 +182,6 @@ RSpec.describe Source, type: :model do
 
   describe "associations" do
     it "destroys associated documents when destroyed" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-
       source = Source.create!(name: "Test", url: "https://example.com", source_type: "html")
       source.documents.create!(content: "test content", external_id: "1")
 

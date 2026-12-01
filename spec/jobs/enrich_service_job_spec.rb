@@ -8,7 +8,6 @@ RSpec.describe EnrichServiceJob do
   let(:enricher) { instance_double(ContentPipeline::Enricher, enrich!: true) }
 
   before do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
     allow(ContentPipeline::Enricher).to receive(:new).and_return(enricher)
   end
 

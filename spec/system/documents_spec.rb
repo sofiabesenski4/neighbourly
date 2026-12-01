@@ -3,7 +3,6 @@ require "rails_helper"
 RSpec.describe "Documents", type: :system do
   before do
     driven_by(:rack_test)
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
     login_as(admin, scope: :user)
   end
 

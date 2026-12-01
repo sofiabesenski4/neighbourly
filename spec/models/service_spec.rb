@@ -5,10 +5,10 @@ require "rails_helper"
 RSpec.describe Service, type: :model do
   let(:source) { Source.create!(name: "Directory", source_type: "csv") }
 
-  before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0)) }
+  def service(document: nil, **attributes)
+    return source.services.create!(name: "Community lunch", **attributes) unless document
 
-  def service(**attributes)
-    source.services.create!(name: "Community lunch", **attributes)
+    backed_service(source.services, name: "Community lunch", document: document, **attributes)
   end
 
   describe "confirming its details" do

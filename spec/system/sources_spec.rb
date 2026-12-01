@@ -16,12 +16,7 @@ RSpec.describe "Sources", type: :system do
     allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector)
 
     # A CSV row's service is enriched after ingestion. Reply with what it fills in.
-    chat = instance_double(RubyLLM::Chat)
-    allow(RubyLLM).to receive(:chat).and_return(chat)
-    allow(chat).to receive_messages(with_instructions: chat, with_schema: chat)
-    allow(chat).to receive(:ask) do
-      instance_double(RubyLLM::Message, content: {categories: [], street_address: "", city: "Victoria", phone: ""}.to_json)
-    end
+    stub_model_reply { {categories: [], street_address: "", city: "Victoria", phone: ""}.to_json }
     # Rows with an address are looked up once ingested.
     allow(Geocoder).to receive(:locate).and_return(GeoPoint.new(lat: 48.42, lng: -123.37))
   end

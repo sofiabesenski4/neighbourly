@@ -111,7 +111,7 @@ RSpec.describe "Reports", type: :system do
       end
 
       it "names the service the row was read into, and takes it off printouts too" do
-        service = source.services.create!(name: "Test Shelter service", document: document)
+        service = backed_service(source.services, name: "Test Shelter service", document: document)
         Report.create!(document: document, user: regular_user, reason: "false information")
 
         visit reports_path
@@ -143,7 +143,7 @@ RSpec.describe "Reports", type: :system do
       end
 
       it "asks for the removed service's details to be confirmed, and brings it back once they are" do
-        service = source.services.create!(name: "Test Shelter service", document: document)
+        service = backed_service(source.services, name: "Test Shelter service", document: document)
         Report.create!(document: document, user: regular_user, reason: "out of date")
 
         visit reports_path
@@ -163,7 +163,7 @@ RSpec.describe "Reports", type: :system do
       end
 
       it "says when the reported version is no longer in use, and links to the current one" do
-        service = source.services.create!(name: "Test Shelter service", document: document)
+        service = backed_service(source.services, name: "Test Shelter service", document: document)
         Report.create!(document: document, user: regular_user, reason: "out of date")
         newer = source.documents.create!(title: "Test Shelter", content: "Newer")
         service.back_with!(newer, via: "import")

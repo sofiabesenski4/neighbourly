@@ -55,7 +55,6 @@ class Service < ApplicationRecord
   # link to that version's document. A new version starts unconfirmed,
   # unless whoever submitted it signs it off.
   delegate :confirmed_at, :confirmed_by, :confirmation_method, to: :current_service_document, allow_nil: true
-  after_create :link_first_document
   validate :additional_details_is_an_object
 
   scope :alphabetical, -> { order(Arel.sql("LOWER(services.name)"), :id) }
@@ -105,13 +104,6 @@ class Service < ApplicationRecord
 
   def category_names
     categories.map(&:name)
-  end
-
-  # A new service's first document, linked once the service is saved.
-  def document=(document)
-    raise ArgumentError, "A saved service takes a new document with back_with!" if persisted?
-
-    @first_document = document
   end
 
   # Makes this document the one the service's details come from now. The
@@ -241,13 +233,6 @@ class Service < ApplicationRecord
   # once the service is gone.
   def withdraw_documents_from_search
     Document.where(id: service_documents.select(:document_id)).update_all(embedding: nil)
-  end
-
-  def link_first_document
-    return unless @first_document
-
-    back_with!(@first_document, via: @first_document.source.form? ? "form" : "import")
-    @first_document = nil
   end
 
   def additional_details_is_an_object

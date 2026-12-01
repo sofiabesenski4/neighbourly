@@ -182,7 +182,7 @@ RSpec.describe "Reports", type: :request do
 
       # Removing is the moderator's choice when accepting, never automatic on a report.
       it "removes the service the document backs, whichever version was reported" do
-        service = document.source.services.create!(name: "Test Shelter", document: document)
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
         newer = document.source.documents.create!(title: "Test Shelter", content: "Test Shelter\nHours: Noon")
         service.back_with!(newer, via: "import")
         expect(Service.visible).to include(service)
@@ -195,7 +195,7 @@ RSpec.describe "Reports", type: :request do
       end
 
       it "accepts nothing, and removes nothing, when the report was already handled" do
-        service = document.source.services.create!(name: "Test Shelter", document: document)
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
         report.update!(status: "dismissed")
 
         patch validate_report_path(report)
@@ -206,7 +206,7 @@ RSpec.describe "Reports", type: :request do
       end
 
       it "accepts nothing when the service can't be removed" do
-        service = document.source.services.create!(name: "Test Shelter", document: document)
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
         allow_any_instance_of(Service).to receive(:remove!).and_raise(ActiveRecord::RecordInvalid)
 
         expect { patch validate_report_path(report) }.to raise_error(ActiveRecord::RecordInvalid)
@@ -217,7 +217,7 @@ RSpec.describe "Reports", type: :request do
       end
 
       it "leaves the service alone while the report is only pending or dismissed" do
-        service = document.source.services.create!(name: "Test Shelter", document: document)
+        service = backed_service(document.source.services, name: "Test Shelter", document: document)
 
         patch dismiss_report_path(report)
 
