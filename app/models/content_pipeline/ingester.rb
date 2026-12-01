@@ -107,10 +107,10 @@ module ContentPipeline
 
     def one_import_at_a_time
       connection = ActiveRecord::Base.connection
-      connection.select_value("SELECT pg_advisory_lock(#{IMPORT_LOCK}, #{Integer(@source.id)})")
+      connection.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_lock(?, ?)", IMPORT_LOCK, @source.id]))
       yield
     ensure
-      connection&.select_value("SELECT pg_advisory_unlock(#{IMPORT_LOCK}, #{Integer(@source.id)})")
+      connection&.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_unlock(?, ?)", IMPORT_LOCK, @source.id]))
     end
 
     def upsert_document(chunk)

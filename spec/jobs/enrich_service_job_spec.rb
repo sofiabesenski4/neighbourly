@@ -73,8 +73,11 @@ RSpec.describe EnrichServiceJob do
     service.update!(address_attributes: {street_address: "919 Pandora Ave", city: "Victoria"})
     allow(enricher).to receive(:enrich!).and_raise(ContentPipeline::Enricher::InvalidResponse, "The model did not return JSON.")
 
-    expect { perform_enqueued_jobs(only: described_class) { described_class.perform_later(service) } }
-      .to raise_error(ContentPipeline::Enricher::InvalidResponse)
+    # Its last attempt.
+    job = described_class.new(service)
+    job.exception_executions = {[ContentPipeline::Enricher::InvalidResponse].to_s => 2}
+
+    expect { job.perform_now }.to raise_error(ContentPipeline::Enricher::InvalidResponse)
 
     expect(GeocodeAddressJob).to have_been_enqueued.with(service.address)
   end

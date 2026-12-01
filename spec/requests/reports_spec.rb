@@ -209,8 +209,9 @@ RSpec.describe "Reports", type: :request do
         service = backed_service(document.source.services, name: "Test Shelter", document: document)
         allow_any_instance_of(Service).to receive(:remove!).and_raise(ActiveRecord::RecordInvalid)
 
-        expect { patch validate_report_path(report) }.to raise_error(ActiveRecord::RecordInvalid)
+        patch validate_report_path(report)
 
+        expect(response).to have_http_status(:unprocessable_entity)
         expect(report.reload.status).to eq("pending")
         expect(document.reload.embedding).not_to be_nil
         expect(service.reload).not_to be_removed
