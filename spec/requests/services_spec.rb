@@ -143,8 +143,43 @@ RSpec.describe "Services", type: :request do
       expect(Service.visible).to include(service)
     end
 
-    it "shows the form again when the name is missing" do
-      post services_path, params: {service: {name: ""}}
+    # Every service is in chat either way, so AI is only asked for on purpose.
+    it "offers AI unticked, and asks it to fill in a new service, name included, on behalf of whoever saved it" do
+      get new_service_path
+      expect(Nokogiri::HTML(response.body).at_css("input[type=checkbox][name='service[enrich]']")["checked"]).to be_nil
+
+      expect { post services_path, params: {service: {name: "", description: "Free breakfasts", enrich: "1"}} }
+        .to have_enqueued_job(EnrichServiceJob)
+
+      created = Service.last
+      expect(created).to have_attributes(name: nil, enrichment_requested: true, enrichment_requested_by: admin)
+      expect(created.document.content).to eq("Description: Free breakfasts")
+      follow_redirect!
+      expect(response.body).to include("Unnamed service", "Waiting for AI to fill in what&#39;s blank")
+    end
+
+    it "asks AI again for an edited service only when the box is ticked" do
+      service.update!(enrichment_requested: true, enriched_at: 1.day.ago)
+
+      expect { patch service_path(service), params: {service: {hours: "Daily", enrich: "0"}} }
+        .not_to have_enqueued_job(EnrichServiceJob)
+      expect { patch service_path(service), params: {service: {hours: "Noon", enrich: "1"}} }
+        .to have_enqueued_job(EnrichServiceJob).with(service)
+      expect(service.reload).to be_awaiting_enrichment
+    end
+
+    it "says so, rather than failing, when AI can't be queued for a saved service" do
+      allow(EnrichServiceJob).to receive(:perform_later).and_raise(ActiveJob::EnqueueError, "queue unavailable")
+
+      patch service_path(service), params: {service: {hours: "Daily", enrich: "1"}}
+
+      expect(response).to redirect_to(service_path(service))
+      expect(flash[:alert]).to include("AI couldn't be asked to fill it in")
+      expect(service.reload.hours).to eq("Daily")
+    end
+
+    it "shows the form again when the name is missing and AI won't fill it in" do
+      post services_path, params: {service: {name: "", enrich: "0"}}
 
       expect(response).to have_http_status(:unprocessable_entity)
       expect(response.body).to include("Name can&#39;t be blank")

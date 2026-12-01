@@ -71,6 +71,15 @@ Phone: 250-555-0199"), via: "import")
       expect(listing).not_to be_awaiting_enrichment
     end
 
+    it "waits again when someone asks for it again, on their behalf" do
+      listing = service(enrichment_requested: true, enriched_at: 1.day.ago)
+      asker = User.create!(email: "asker@example.com", password: "password123")
+
+      listing.request_enrichment(by: asker)
+
+      expect(listing).to have_attributes(awaiting_enrichment?: true, enrichment_requested_by: asker)
+    end
+
     it "isn't waiting when nobody asked" do
       expect(service).not_to be_awaiting_enrichment
     end

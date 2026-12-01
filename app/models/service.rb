@@ -134,15 +134,17 @@ class Service < ApplicationRecord
   # so it stays the same and is searched the same. Either way, whoever
   # submitted it signs off what it says. A service a moderator removed comes
   # back with a new version of what was submitted, changed or not, since its
-  # old one was taken out of search. Returns false, with errors, when the
-  # details or the version can't be saved.
-  def submit(attributes, by:)
+  # old one was taken out of search. With enrich, AI is asked to fill in
+  # what was left blank, on behalf of whoever submitted it. Returns false,
+  # with errors, when the details or the version can't be saved.
+  def submit(attributes, by:, enrich: false)
     transaction do
       # Locking reloads the service, so a change saved since the form was
       # loaded, such as AI's, is what this submission is compared with.
       lock! if persisted?
       before = snapshot_text if persisted?
       assign_attributes(attributes)
+      request_enrichment(by: by) if enrich
       restoring = removed?
       self.removed_at = nil
       save!
@@ -203,6 +205,14 @@ class Service < ApplicationRecord
   # Waiting for AI to fill in its blanks.
   def awaiting_enrichment?
     enrichment_requested? && enriched_at.nil?
+  end
+
+  # Asks AI to fill in its blanks, on behalf of whoever asked. The caller
+  # queues EnrichServiceJob once this is saved.
+  def request_enrichment(by: nil)
+    self.enrichment_requested = true
+    self.enriched_at = nil
+    self.enrichment_requested_by = by
   end
 
   # A moderator removed it after a report.
