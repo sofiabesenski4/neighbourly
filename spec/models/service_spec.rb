@@ -113,6 +113,14 @@ Phone: 250-555-0199"), via: "import")
       expect(newer.reload.embedding).to be_nil
     end
 
+    # Its organization is its own field, so an imported second column naming
+    # one doesn't come back once someone clears it.
+    it "names no organization in what its documents say once its organization is cleared" do
+      created = service(additional_details: {"Offered by" => "Old Society"})
+
+      expect(created.snapshot_text).not_to include("Old Society")
+    end
+
     it "outlives its documents" do
       created = service(document: row)
 

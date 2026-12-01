@@ -206,6 +206,20 @@ RSpec.describe "Services", type: :request do
       service.remove!
       get service_path(service)
       expect(response.body).to include("Removed by a moderator after a report")
+      expect(response.body).to include(%(href="#{edit_service_path(service)}">Confirm details))
+      expect(response.body).not_to include(confirm_service_path(service))
+    end
+
+    it "sends a removed service to its form rather than confirming it" do
+      document = Source.form_entry_source.documents.create!(title: "Lunch row", content: "Lunch")
+      service.back_with!(document, via: "import")
+      service.remove!
+
+      post confirm_service_path(service), params: {confirmation_method: "phone", document_id: document.id}
+
+      expect(response).to redirect_to(edit_service_path(service))
+      expect(service.reload.confirmed_at).to be_nil
+      expect(service).to be_removed
     end
 
     it "lists details that have no field of their own" do

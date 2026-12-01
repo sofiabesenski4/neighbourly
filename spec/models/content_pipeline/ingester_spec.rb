@@ -369,6 +369,21 @@ RSpec.describe ContentPipeline::Ingester do
           expect(service.service_documents.first.confirmation_method).to eq("phone")
         end
 
+        it "signs off the rest of an upload when one of its services is deleted meanwhile" do
+          ingester.ingest(csv)
+          deleted = source.documents.find_by!(external_id: "1").service
+          allow_any_instance_of(Service).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+            Service.find_by(id: deleted.id)&.destroy! if original.receiver.id == deleted.id
+            original.call(*args, &block)
+          end
+          uploader = User.create!(email: "uploader@example.com", password: "password123")
+
+          described_class.new(source, confirmed_by: uploader).ingest(csv)
+
+          expect(source.services.reload.map(&:name)).to contain_exactly("Night Shelter", "Bike Repair")
+          expect(source.services).to all(have_attributes(confirmed_by: uploader, confirmation_method: "upload"))
+        end
+
         it "renews the sign-off on what AI filled in from a row that is uploaded again unchanged" do
           ingester.ingest(csv)
           service = source.documents.find_by!(external_id: "1").service
@@ -419,6 +434,8 @@ RSpec.describe ContentPipeline::Ingester do
 
           expect { described_class.new(source).ingest(csv) }.to change(Service, :count).by(1)
           expect(document.reload.service.name).to eq("Harbour Meals")
+          # The row left search with the deleted service, and comes back with the new one.
+          expect(document.embedding).to be_present
           # Its source uses AI, so the new service is queued to be filled in.
           expect(EnrichServiceJob).to have_been_enqueued.with(document.service)
         end

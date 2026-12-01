@@ -214,6 +214,13 @@ RSpec.describe ContentPipeline::Enricher do
     expect(service.reload.enriched_at).to be_nil
   end
 
+  it "raises InvalidResponse, so it asks again, when the reply has none of the service's fields" do
+    reply.replace(%(Here you go: {"note": "I couldn't find this service."}))
+
+    expect { described_class.new(service).enrich! }.to raise_error(described_class::InvalidResponse)
+    expect(service.reload.enriched_at).to be_nil
+  end
+
   describe "while the model is answering" do
     it "saves nothing when another run enriched the service" do
       allow(chat).to receive(:ask) do

@@ -14,9 +14,10 @@ class EnrichServiceJob < ApplicationJob
   # An address waits for AI before its lookup, since AI may fill in its
   # city. When AI gives up, the address is looked up as it is, so the service
   # isn't left off the map while it waits for sources:enrich. The error is
-  # still raised, so the failure shows.
+  # still raised, so the failure shows. The address is read as saved, since
+  # one AI filled in is rolled back with the version that failed.
   GIVE_UP = ->(job, error) {
-    address = job.arguments.first.address
+    address = Service.find_by(id: job.arguments.first.id)&.address
     GeocodeAddressJob.perform_later(address) if address
     raise error
   }

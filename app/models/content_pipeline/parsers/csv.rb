@@ -28,9 +28,10 @@ module ContentPipeline
         lng: ["lng", "lon", "long", "longitude"]
       }.freeze
 
-      # Columns naming who offers the service, compared the same way.
+      # Columns naming who offers the service, compared the same way. "Offered
+      # by" is how a service's own details name it.
       ORGANIZATION_HEADERS = ["organization", "organisation", "organization name", "organisation name", "org",
-        "agency", "agency name", "provider", "provider name", "operator", "operated by", "run by"].freeze
+        "agency", "agency name", "provider", "provider name", "operator", "operated by", "run by", "offered by"].freeze
 
       # Columns that fill in the service's own fields, compared the same way.
       # The first filled-in match wins. Every other column with a value, apart

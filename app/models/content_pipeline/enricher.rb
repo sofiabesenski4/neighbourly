@@ -190,6 +190,10 @@ module ContentPipeline
     # dropped. Any other field that is not text is treated as missing.
     def parse(content, categories)
       data = content.is_a?(Hash) ? content.stringify_keys : json_object_in(content.to_s)
+      # A reply about something else would mark the service filled in, and
+      # it would never be asked for again.
+      raise InvalidResponse, "The model's reply has none of the service's fields." unless data.keys.intersect?(TEXT_PROPERTIES + ["categories"])
+
       by_name = categories.index_by(&:downcase)
       {
         categories: Array(data["categories"]).filter_map { |name| by_name[name.to_s.strip.downcase] }.uniq,

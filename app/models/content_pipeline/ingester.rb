@@ -79,6 +79,10 @@ module ContentPipeline
 
           link.update_columns(confirmed_at: Time.current, confirmed_by_id: @confirmed_by.id, confirmation_method: "upload")
         end
+      rescue ActiveRecord::RecordNotFound
+        # Deleted since this upload wrote it, so there is nothing to sign
+        # off. The rest of the upload is still signed off and filled in.
+        next
       end
     end
 
@@ -136,7 +140,7 @@ module ContentPipeline
       # admin deleted it. Web page chunks are always written: their metadata
       # doesn't hold their text.
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
-        service = document.service || write_service(document, chunk)
+        service = document.service || back_new_service_with(document, chunk)
         @uploaded << document.id
         return waiting_service(service)
       end
@@ -159,6 +163,16 @@ module ContentPipeline
       end
       @uploaded << document.id if chunk[:service]
       waiting_service(service)
+    end
+
+    # A row whose service an admin deleted gets a new one. The row was taken
+    # out of search with the old service, so it goes back in, and the new
+    # service is only saved if it does.
+    def back_new_service_with(document, chunk)
+      Document.transaction do
+        document.update!(embedding: ContentPipeline::Embedder.embed(document.content)) if document.embedding.nil?
+        write_service(document, chunk)
+      end
     end
 
     def waiting_service(service)

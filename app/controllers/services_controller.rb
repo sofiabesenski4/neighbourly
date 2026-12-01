@@ -54,6 +54,8 @@ class ServicesController < ApplicationController
     how = params[:confirmation_method]
     if @service.document.nil?
       redirect_to @service, alert: "Submit its details through the form first, so there is a version to confirm."
+    elsif @service.removed?
+      redirect_to edit_service_path(@service), alert: "A moderator removed this service. Save its details here to confirm them and bring it back."
     elsif !Service::CHECKING_METHODS.key?(how)
       redirect_to @service, alert: "Choose how you confirmed the details."
     elsif @service.confirm!(by: current_user, method: how, version: params[:document_id])

@@ -123,6 +123,15 @@ RSpec.describe "Reports", type: :request do
         follow_redirect!
         expect(response.body).to include("Report dismissed")
       end
+
+      it "leaves a report another moderator accepted meanwhile as they decided" do
+        report.update!(status: "valid")
+
+        patch dismiss_report_path(report)
+
+        expect(flash[:alert]).to eq("This report was already handled.")
+        expect(report.reload.status).to eq("valid")
+      end
     end
 
     context "as regular user" do

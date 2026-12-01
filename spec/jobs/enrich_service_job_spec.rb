@@ -82,6 +82,17 @@ RSpec.describe EnrichServiceJob do
     expect(GeocodeAddressJob).to have_been_enqueued.with(service.address)
   end
 
+  it "still raises why AI gave up when the address it filled in was never saved" do
+    service.build_address(street_address: "919 Pandora Ave", city: "Victoria")
+    allow(enricher).to receive(:enrich!).and_raise(ContentPipeline::Enricher::InvalidResponse, "The model did not return JSON.")
+    job = described_class.new(service)
+    job.exception_executions = {[ContentPipeline::Enricher::InvalidResponse].to_s => 2}
+
+    expect { job.perform_now }.to raise_error(ContentPipeline::Enricher::InvalidResponse)
+
+    expect(GeocodeAddressJob).not_to have_been_enqueued
+  end
+
   it "retries later when the model is rate limited" do
     allow(enricher).to receive(:enrich!).and_raise(RubyLLM::RateLimitError, "slow down")
 
