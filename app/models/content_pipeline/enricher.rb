@@ -30,7 +30,7 @@ module ContentPipeline
     INSTRUCTIONS = <<~TEXT
       You fill in the gaps in one community service's details. People use them to find help, on printouts and in a chatbot.
       Use only facts in the given details. Never guess names, hours, eligibility, locations or contact details. Leave a field empty when the details don't say.
-      name: the name of the service, in a few words.
+      name: the name of the program or service itself, in a few words, such as "Community Lunch". It is never only the name of the organization that runs it. When the given name is only the organization's, name the program, from what the details say it offers.
       description: two to four plain sentences describing the service by name: what is offered, who it is for, and where and when.
       categories: every category from the given list that the service clearly fits, spelled exactly as listed. Leave it empty if none fit.
       street_address: where people go, such as "919 Pandora Ave", or a corner such as "Douglas St and Yates St", exactly as given.
@@ -120,8 +120,10 @@ module ContentPipeline
 
     # Blank fields only. The organization is linked only when there is none,
     # and categories only when the service has none. A description its source
-    # or a person wrote stays as it is.
+    # or a person wrote stays as it is. A name that is only its organization's,
+    # as an import gives a row with no program, is replaced by the program's.
     def fill_in(result)
+      @service.name = result[:name] if result[:name] && named_after_organization?
       # A nameless import falls back to its row's title, its first value. A
       # service added on the site has no row, so a reply that doesn't name it
       # can't be used, and the job asks again.
@@ -134,6 +136,10 @@ module ContentPipeline
       @service.organization ||= Organization.for_name(result[:organization], source: @service.source)
       @service.categories = Category.where(name: result[:categories]) if @service.categories.empty? && result[:categories].any?
       fill_in_details(result[:details])
+    end
+
+    def named_after_organization?
+      @service.name.present? && @service.name.casecmp?(@service.organization&.name.to_s)
     end
 
     # Filling in a blank city or province doesn't move the address, so
