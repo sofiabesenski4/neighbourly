@@ -85,3 +85,9 @@ production:
   database: neighbourly_resources_production
   username: neighbourly_resources
   password: <%= ENV["NEIGHBOURLY_RESOURCES_DATABASE_PASSWORD"] %>
+
+staging:
+  <<: *default
+  database: neighbourly_resources_staging
+  username: neighbourly_resources
+  password: <%= ENV["NEIGHBOURLY_RESOURCES_DATABASE_PASSWORD"] %>
