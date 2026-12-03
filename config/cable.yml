@@ -8,9 +8,13 @@ development:
 test:
   adapter: test
 
-production:
+production: &production
   adapter: redis
   url: <%= ENV.fetch("REDIS_URL") { "redis://localhost:6379/1" } %>
   channel_prefix: neighbourly_resources_production
   ssl_params:
     verify_mode: <%= OpenSSL::SSL::VERIFY_NONE %>
+
+staging:
+  <<: *production
+  channel_prefix: neighbourly_resources_staging

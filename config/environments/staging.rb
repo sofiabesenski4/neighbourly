@@ -16,7 +16,14 @@ Rails.application.configure do
   config.action_controller.perform_caching = true
 
   # Cache assets for far-future expiry since they are all digest stamped.
-  config.public_file_server.headers = {"cache-control" => "public, max-age=#{1.year.to_i}"}
+  config.public_file_server.headers = {
+    "cache-control" => "public, max-age=#{1.year.to_i}",
+    "x-robots-tag" => "noindex, nofollow"
+  }
+
+  # Keep staging out of search results. A crawlable sign-in page on a shared
+  # hosting domain got staging flagged as deceptive by Google Safe Browsing.
+  config.action_dispatch.default_headers["X-Robots-Tag"] = "noindex, nofollow"
 
   # Enable serving of images, stylesheets, and JavaScripts from an asset server.
   # config.asset_host = "http://assets.example.com"
