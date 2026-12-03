@@ -275,7 +275,10 @@ test("sends the questionnaire location to the preview in the request body", asyn
   controller.previewErrorTarget = { hidden: true };
   controller.setLoading = () => {};
   controller.selectedCategories = () => ["17"];
-  controller.selectedOrganizations = () => ["5"];
+  controller.organizationTargets = [
+    { value: "5", checked: true },
+    { value: "9", checked: false },
+  ];
   controller.searchTarget = { value: "meal" };
   controller.sortTarget = { value: "desc" };
   controller.render = () => {};
@@ -339,7 +342,6 @@ test("clearing every category requests and renders the complete guide", async ()
     const requests = [];
     const rendered = [];
     let selected = ["17"];
-    let organizations = [];
 
     globalThis.fetch = async (url) => {
       requests.push(new URL(url));
@@ -358,7 +360,7 @@ test("clearing every category requests and renders the complete guide", async ()
     controller.setLoading = () => {};
     controller.selectedCategories = () => selected;
     controller.render = (categories) => rendered.push(categories);
-    controller.selectedOrganizations = () => organizations;
+    controller.organizationTargets = [];
 
     await controller.refresh();
     selected = [];
@@ -379,16 +381,42 @@ test("clearing every category requests and renders the complete guide", async ()
     await controller.refresh();
     assert.equal(requests[2].searchParams.get("flyer[query]"), "free meals");
     assert.equal(requests[2].searchParams.get("flyer[sort]"), "desc");
-
-    organizations = ["5", "9"];
-    await controller.refresh();
-    assert.deepEqual(
-      requests[3].searchParams.getAll("flyer[organizations][]"),
-      ["5", "9"],
-    );
   } finally {
     globalThis.window = previousWindow;
     globalThis.fetch = previousFetch;
+  }
+});
+
+test("all, some, and no organizations produce distinct preview requests", () => {
+  const previousDocument = globalThis.document;
+  const controller = Object.create(FlyerBuilderController.prototype);
+  controller.searchTarget = { value: "" };
+  controller.sortTarget = { value: "default" };
+  const organizations = [
+    { value: "5", checked: true },
+    { value: "9", checked: true },
+  ];
+  controller.organizationTargets = organizations;
+  const url = new URL("https://neighbourly.example/printout/preview.json");
+  const field = "flyer[organizations][]";
+
+  try {
+    globalThis.document = { querySelector: () => null };
+    const all = controller.previewRequestOptions([], url);
+    assert.equal(all.method, undefined);
+    assert.equal(url.searchParams.has(field), false);
+
+    organizations[1].checked = false;
+    const some = controller.previewRequestOptions([], url);
+    assert.equal(some.method, "POST");
+    assert.deepEqual(some.body.getAll(field), ["5"]);
+
+    organizations[0].checked = false;
+    const none = controller.previewRequestOptions([], url);
+    assert.equal(none.method, "POST");
+    assert.deepEqual(none.body.getAll(field), [""]);
+  } finally {
+    globalThis.document = previousDocument;
   }
 });
 
@@ -482,7 +510,7 @@ test("resource cards stay in row-major order in one responsive grid", () => {
     controller.excludedServiceIds = new Set();
     controller.searchTarget = { value: "" };
     controller.selectedCategories = () => [];
-    controller.selectedOrganizations = () => [];
+    controller.organizationTargets = [];
     controller.generating = false;
     controller.resourceSelectionTargets = [];
     controller.selectAllTarget = {};
@@ -570,7 +598,7 @@ test("a delayed preview response cannot replace a newer selection", async () => 
     controller.setLoading = () => {};
     controller.selectedCategories = () => selected;
     controller.render = (categories) => rendered.push(categories);
-    controller.selectedOrganizations = () => [];
+    controller.organizationTargets = [];
 
     const oldRequest = controller.refresh();
     selected = ["23"];

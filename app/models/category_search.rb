@@ -14,7 +14,7 @@ class CategorySearch
   # Each of `filters` responds to keep?(service) and rank(service), as Questionnaire::Filter
   # does. They choose services by details that aren't in columns, so they run here in Ruby
   # instead of in the query. Printouts pass none, which changes nothing.
-  def self.call(categories:, organizations: [], query: "", sort: Flyer::DEFAULT_SORT, origin: nil, service_ids: nil, filters: [])
+  def self.call(categories:, organizations: nil, query: "", sort: Flyer::DEFAULT_SORT, origin: nil, service_ids: nil, filters: [])
     selection = Flyer.new(categories: categories, organizations: organizations, query: query, sort: sort, service_ids: service_ids)
     raise ArgumentError, selection.errors.full_messages.to_sentence unless selection.valid?
 
@@ -27,8 +27,8 @@ class CategorySearch
     resources = Service.visible
     resources = resources.where(id: selection.service_ids) if selection.service_ids
     resources = resources.in_categories(selected.map(&:id)) unless unfiltered
-    # Someone printing for one organization, or a few, sees only what they offer.
-    resources = resources.where(organization_id: selection.organizations) if selection.organizations.any?
+    # An absent filter includes every service. An empty selection includes none.
+    resources = resources.where(organization_id: selection.organizations) unless selection.organizations.nil?
     resources = resources.includes(:source, :categories, :address, current_service_document: :confirmed_by).alphabetical.to_a
 
     if selection.query.present?

@@ -355,15 +355,14 @@ export default class extends Controller {
     const headers = { Accept: "application/json" };
     const query = this.searchTarget.value.trim();
     const sort = this.sortTarget.value;
+    const organizations = this.selectedOrganizations();
+    const filterByOrganizations = organizations.length < this.organizationTargets.length;
     const lat =
       this.locationBeforeEdit?.lat ??
       (this.hasLatTarget ? this.latTarget.value : "");
-    if (!this.fromQuestionnaireValue && !lat) {
+    if (!this.fromQuestionnaireValue && !lat && !filterByOrganizations) {
       categories.forEach((key) =>
         url.searchParams.append("flyer[categories][]", key),
-      );
-      this.selectedOrganizations().forEach((key) =>
-        url.searchParams.append("flyer[organizations][]", key),
       );
       if (query) url.searchParams.set("flyer[query]", query);
       if (sort !== DEFAULT_SORT) url.searchParams.set("flyer[sort]", sort);
@@ -372,9 +371,12 @@ export default class extends Controller {
 
     const body = new FormData();
     categories.forEach((key) => body.append("flyer[categories][]", key));
-    this.selectedOrganizations().forEach((key) =>
-      body.append("flyer[organizations][]", key),
-    );
+    if (filterByOrganizations) {
+      // A blank value keeps a cleared selection distinct from an omitted filter.
+      (organizations.length ? organizations : [""]).forEach((key) =>
+        body.append("flyer[organizations][]", key),
+      );
+    }
     if (query) body.append("flyer[query]", query);
     if (sort !== DEFAULT_SORT) body.append("flyer[sort]", sort);
     if (lat) {
@@ -506,7 +508,7 @@ export default class extends Controller {
 
   resetDraft() {
     this.draftCategoryTargets.forEach((input) => (input.checked = true));
-    this.draftOrganizationTargets.forEach((input) => (input.checked = false));
+    this.draftOrganizationTargets.forEach((input) => (input.checked = true));
     this.draftSortTarget.value = DEFAULT_SORT;
   }
 
@@ -563,7 +565,7 @@ export default class extends Controller {
     const filtersActive =
       customOrder ||
       (categoryCount > 0 && categoryCount < this.categoryTargets.length) ||
-      this.selectedOrganizations().length > 0;
+      this.selectedOrganizations().length < this.organizationTargets.length;
     this.filterButtonTarget.dataset.active = String(filtersActive);
     this.filterButtonTarget.setAttribute(
       "aria-label",
@@ -734,9 +736,12 @@ export default class extends Controller {
       const empty = document.createElement("div");
       empty.className =
         "rounded-[10px] border border-dashed border-stone-300 px-5 py-12 text-center text-stone-600";
-      if (this.searchTarget.value.trim()) {
+      const organizationCount = this.selectedOrganizations().length;
+      if (this.hasOrganizationTarget && organizationCount === 0) {
+        empty.textContent = "Select at least one organization to see resources.";
+      } else if (this.searchTarget.value.trim()) {
         empty.textContent = "No resources match your search.";
-      } else if (this.selectedOrganizations().length) {
+      } else if (organizationCount < this.organizationTargets.length) {
         empty.textContent = "No resources match the selected organizations.";
       } else if (this.selectedCategories().length) {
         empty.textContent = "No resources match the selected categories.";

@@ -125,22 +125,41 @@ RSpec.describe "Live resource guide builder", type: :system do
     clear_mobile_emulation
   end
 
-  it "narrows the guide to chosen organizations on desktop and in the mobile filters" do
+  it "defaults to all organizations and supports clearing and selecting them in both layouts" do
     organization = Organization.create!(name: "Our Place Society")
+    clinic = Organization.create!(name: "Community Clinic")
     Service.find_by!(name: "Alpha meals").update!(organization: organization)
+    Service.find_by!(name: "Beta clinic").update!(organization: clinic)
     visit new_flyer_path
     expect(page).to have_css("article h4", count: 3)
 
     find("summary", text: "Organizations").click
-    check "Our Place Society"
+    expect(page).to have_checked_field("Our Place Society")
+    expect(page).to have_checked_field("Community Clinic")
+    uncheck "Community Clinic"
     expect(page).to have_css("article h4", count: 1)
     expect(page).to have_css("article h4", text: "Alpha meals")
 
+    find('button[aria-label="Clear organizations"]').click
+    expect(page).to have_css("#flyer-preview-heading", exact_text: "0 resources included")
+    expect(page).to have_button("Generate printout", disabled: true)
+    find('button[aria-label="Select all organizations"]').click
+    expect(page).to have_css("article h4", count: 3)
+
     emulate_mobile
-    find("button[aria-label='Filters (active)']").click
+    find("button[aria-label='Filters']").click
     within("#flyer-filters") do
       expect(page).to have_checked_field("Our Place Society")
-      uncheck "Our Place Society"
+      expect(page).to have_checked_field("Community Clinic")
+      find('button[aria-label="Clear organizations"]').click
+      click_button "Apply filters"
+    end
+    expect(page).to have_css("#flyer-preview-heading", exact_text: "0 resources included")
+
+    find("button[aria-label='Filters (active)']").click
+    within("#flyer-filters") do
+      expect(page).to have_unchecked_field("Our Place Society")
+      find('button[aria-label="Select all organizations"]').click
       click_button "Apply filters"
     end
     expect(page).to have_css("article h4", count: 3)

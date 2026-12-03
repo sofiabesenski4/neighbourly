@@ -847,6 +847,8 @@ RSpec.describe "Flyers", type: :request do
     it "shows only the chosen organization's services in the preview and PDF" do
       organization = Organization.create!(name: "Our Place Society")
       Service.find_by!(name: "Community meal").update!(organization: organization)
+      clinic = Organization.create!(name: "Community Clinic")
+      Service.find_by!(name: "Unrelated clinic").update!(organization: clinic)
       selection = {flyer: {organizations: [organization.id.to_s]}}
 
       get preview_flyers_path(format: :json), params: selection
@@ -859,6 +861,30 @@ RSpec.describe "Flyers", type: :request do
       text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join("\n")
       expect(text).to include("Community meal")
       expect(text).not_to include("Unrelated clinic")
+    end
+
+    it "keeps a cleared organization selection empty in the preview and PDF" do
+      selection = {flyer: {organizations: [""]}}
+
+      get preview_flyers_path, params: selection
+      expect(response).to redirect_to(new_flyer_path(selection))
+
+      post preview_flyers_path(format: :json), params: selection
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body.fetch("categories").flat_map { |section| section.fetch("resources") }).to be_empty
+
+      post flyers_path, params: selection, headers: {"Accept" => "application/pdf"}
+      expect(response).to have_http_status(:not_found)
+      expect(response.parsed_body.fetch("errors")).to include("Choose at least one organization to print.")
+    end
+
+    it "includes resources without an organization when all organizations are selected" do
+      organization = Organization.create!(name: "Our Place Society")
+      Service.find_by!(name: "Community meal").update!(organization: organization)
+
+      get preview_flyers_path(format: :json), params: {flyer: {organizations: [organization.id.to_s]}}
+      titles = response.parsed_body.fetch("categories").flat_map { |section| section.fetch("resources").pluck("title") }
+      expect(titles).to contain_exactly("Community meal", "Unrelated clinic")
     end
 
     it "shows all visible resources in JSON when no filters are specified" do

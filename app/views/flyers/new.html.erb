@@ -8,6 +8,7 @@
 <% category_tree = CategoryTree.new %>
 <% category_palette = FlyerCategoryPalette.new(category_tree.children_of.map(&:name), tree: category_tree) %>
 <% organizations = Flyer.available_organizations %>
+<% selected_organizations = @flyer.organizations || organizations.keys %>
 <% sort_options = Flyer::SORT_OPTIONS %>
 <% sort_order = sort_options.value?(@flyer.sort) ? @flyer.sort : Flyer::DEFAULT_SORT %>
 
@@ -96,7 +97,8 @@
       <%= form.hidden_field :lng, autocomplete: "off", data: { flyer_builder_target: "lng" } %>
     </dialog>
 
-    <%= render "mobile_filters", form: form, category_tree: category_tree, category_palette: category_palette, organizations: organizations, sort_options: sort_options, sort_order: sort_order %>
+    <%= render "mobile_filters", form: form, category_tree: category_tree, category_palette: category_palette, organizations: organizations,
+          selected_organizations: selected_organizations, sort_options: sort_options, sort_order: sort_order %>
 
     <div class="grid grid-cols-1 gap-5 items-start sm:grid-cols-[240px_minmax(0,1fr)] lg:gap-7">
       <aside class="rounded-xl border border-stone-200 bg-white px-4 py-5 sm:sticky sm:top-0 sm:flex sm:h-dvh sm:flex-col"
@@ -133,16 +135,17 @@
         </div>
         <% if organizations.any? %>
           <%# Collapsed by default: most guides cover every organization. %>
-          <%= tag.details class: "mt-3 shrink-0 rounded-lg border border-stone-200", open: @flyer.organizations.any? do %>
+          <%= tag.details class: "mt-3 shrink-0 rounded-lg border border-stone-200", open: selected_organizations.size < organizations.size do %>
             <summary class="flex min-h-11 cursor-pointer items-center px-3 text-sm font-medium text-stone-800 focus-visible:outline-sage-600">Organizations</summary>
-            <fieldset class="min-w-0 border-t border-stone-100 px-1 pb-1">
+            <fieldset class="min-w-0 border-t border-stone-100 px-1 pb-1" data-controller="category-selection"
+                      data-action="category-selection:selection-changed->flyer-builder#filter">
               <legend class="sr-only">Organizations</legend>
-              <p class="px-2 pt-2 pb-1 text-sm text-stone-600">No selection includes every organization.</p>
+              <div class="px-2"><%= render "shared/category_selection_actions", filter_name: "organization" %></div>
               <div role="region" aria-label="Organization list" tabindex="0" class="max-h-48 space-y-1 overflow-y-auto overscroll-contain pr-1 focus-visible:outline-sage-600">
-                <%= form.collection_check_boxes :organizations, organizations, :first, :last do |option| %>
+                <%= form.collection_check_boxes :organizations, organizations, :first, :last, {checked: selected_organizations} do |option| %>
                   <%= option.label class: "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[7px] p-2.5 text-sm text-stone-800 hover:bg-sage-50 has-checked:bg-sage-100" do %>
                     <%= option.check_box class: "h-4 w-4 shrink-0 rounded border-stone-400 text-sage-600 accent-sage-600 focus:ring-sage-500",
-                          data: { flyer_builder_target: "organization", action: "change->flyer-builder#filter" } %>
+                          data: { flyer_builder_target: "organization", category_selection_target: "option", action: "change->flyer-builder#filter" } %>
                     <span class="min-w-0 break-words"><%= option.text %></span>
                   <% end %>
                 <% end %>

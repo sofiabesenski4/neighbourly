@@ -31,7 +31,7 @@ class Flyer
 
   attribute :categories, default: -> { [] }
   attribute :service_ids
-  attribute :organizations, default: -> { [] }
+  attribute :organizations
   attribute :query, :string, default: ""
   attribute :sort, :string, default: DEFAULT_SORT
   attribute :detail_level, :string, default: "detailed"
@@ -79,7 +79,7 @@ class Flyer
   end
 
   def organizations=(value)
-    super(Array(value).compact_blank.map(&:to_s).uniq)
+    super(value.nil? ? nil : Array(value).compact_blank.map(&:to_s).uniq)
   end
 
   # A missing list is the standard form submission. An explicit empty list
@@ -119,7 +119,7 @@ class Flyer
 
   def filters
     {categories: categories}.tap do |filters|
-      filters[:organizations] = organizations if organizations.any?
+      filters[:organizations] = organizations unless organizations.nil?
       filters[:query] = query if query.present?
       filters[:sort] = sort if sort != DEFAULT_SORT
     end
@@ -166,6 +166,8 @@ class Flyer
   end
 
   def organizations_are_available
+    return if organizations.blank?
+
     if (unknown = organizations - self.class.available_organizations.keys).any?
       errors.add(:organizations, "include unknown options: #{unknown.join(", ")}")
     end
