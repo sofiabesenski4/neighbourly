@@ -61,7 +61,7 @@ class FlyersController < ApplicationController
 
     if request.format.html?
       filters = @flyer.filters.compact_blank
-      filters[:organizations] = [""] if @flyer.organizations&.empty?
+      filters[:organizations] = [""] if @flyer.organizations == []
       destination = filters.empty? ? new_flyer_path : new_flyer_path(flyer: filters)
       redirect_to destination
       return
@@ -138,7 +138,7 @@ class FlyersController < ApplicationController
     else
       message = if @flyer.service_ids
         "None of the selected resources are available to print. Refresh the preview and choose again."
-      elsif @flyer.organizations&.empty?
+      elsif @flyer.organizations == []
         "Choose at least one organization to print."
       elsif @flyer.query.present?
         "No resources match your search."
