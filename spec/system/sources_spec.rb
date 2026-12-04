@@ -317,7 +317,7 @@ RSpec.describe "Sources", type: :system do
         attach_file "Upload file", file.path
         click_button "Upload and ingest"
 
-        expect(page).to have_content("a .csv file for CSV sources")
+        expect(page).to have_content("a .csv file for CSV imports")
       end
 
       it "requires a source name" do
