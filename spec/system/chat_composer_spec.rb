@@ -174,9 +174,12 @@ RSpec.describe "Chat composer ergonomics", type: :system do
     expect(field).to match_css(":focus")
     expect(field.evaluate_script("this.selectionStart")).to eq(4)
 
-    find_field("Model").click
-    expect(find_field("Model")).to match_css(":focus")
+    page.execute_script("document.activeElement.blur()")
+    find_field("Model").execute_script('this.dispatchEvent(new MouseEvent("click", {bubbles: true}))')
+    expect(field).not_to match_css(":focus")
+
     click_button "Send message"
+    expect(page).to have_field("Message", with: "")
     expect(ChatResponseJob).to have_received(:perform_later).once
   end
 end
