@@ -208,6 +208,28 @@ RSpec.describe "Landing question composer", type: :system do
     expect(ChatResponseJob).not_to have_received(:perform_later)
   end
 
+  it "focuses the question from anywhere inside the composer border" do
+    [1280, 320].each do |width|
+      page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride",
+        width: width, height: 900, deviceScaleFactor: 1, mobile: width < 640)
+      visit root_path
+      field = find_field("What are you looking for?")
+      box = field.ancestor("form")
+      box_width, box_height = box.evaluate_script("[this.offsetWidth, this.offsetHeight]")
+
+      [[box_width - 6, 6], [6, box_height - 6], [box_width - 6, box_height / 2]].each do |x, y|
+        page.execute_script("document.activeElement.blur()")
+        page.driver.browser.action
+          .move_to(box.native, (x - box_width / 2.0).round, (y - box_height / 2.0).round).click.perform
+        expect(field).to match_css(":focus")
+      end
+      expect(page).to have_current_path(root_path)
+    end
+    expect(ChatResponseJob).not_to have_received(:perform_later)
+  ensure
+    page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
+  end
+
   it "sends a question from the compact composer on a narrow phone screen" do
     page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride",
       width: 320, height: 800, deviceScaleFactor: 1, mobile: true)
