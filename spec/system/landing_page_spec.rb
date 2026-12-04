@@ -73,15 +73,9 @@ RSpec.describe "Landing page", type: :system do
     end
 
     composer = find("section[aria-label='Start a chat']")
-    printout = find("section[aria-labelledby='printout-heading']")
-    link = printout.find_link("Create printout")
-    expect(link.evaluate_script("getComputedStyle(this).backgroundColor"))
-      .to eq(composer.find("button[type='submit']").evaluate_script("getComputedStyle(this).backgroundColor"))
     features = find("section[aria-labelledby='community-heading']")
-    expect(printout.evaluate_script("this.getBoundingClientRect().top"))
-      .to be >= composer.evaluate_script("this.getBoundingClientRect().bottom")
     expect(features.evaluate_script("this.getBoundingClientRect().top"))
-      .to be >= printout.evaluate_script("this.getBoundingClientRect().bottom")
+      .to be >= composer.evaluate_script("this.getBoundingClientRect().bottom")
 
     hero = find("section[aria-labelledby='home-heading']")
     expect(hero.evaluate_script("this.getBoundingClientRect().width")).to be <= 808
@@ -99,20 +93,45 @@ RSpec.describe "Landing page", type: :system do
     expect(hero).to have_content("Victoria, BC")
     expect(hero).to have_content("Find food, shelter, health care, and everyday support nearby.")
 
-    printout = find("section[aria-labelledby='printout-heading']")
-    link = printout.find_link("Create printout", href: new_flyer_path)
     composer = find("section[aria-label='Start a chat']")
     expect(composer.evaluate_script("this.getBoundingClientRect().top") - hero.evaluate_script("this.getBoundingClientRect().bottom")).to be >= 24
-    expect(printout.evaluate_script("this.getBoundingClientRect().top") - composer.evaluate_script("this.getBoundingClientRect().bottom")).to be >= 24
-    expect(link.evaluate_script("this.getBoundingClientRect().top")).to be >= printout.find("p").evaluate_script("this.getBoundingClientRect().bottom")
-    expect(link.evaluate_script("this.getBoundingClientRect().right")).to be_within(1).of(printout.evaluate_script("this.getBoundingClientRect().right"))
-    expect(link.evaluate_script("this.getBoundingClientRect().height")).to be >= 44
-    expect(link.evaluate_script("this.getBoundingClientRect().left >= 0 && this.getBoundingClientRect().right <= window.innerWidth")).to be(true)
 
     hero.all("h1, p").each do |element|
       expect(element.evaluate_script("this.getBoundingClientRect().left >= 0 && this.getBoundingClientRect().right <= window.innerWidth")).to be(true)
     end
     expect(page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")).to be(true)
+  ensure
+    page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
+  end
+
+  it "shows both choices side by side on desktop, and reaches them before the chat box" do
+    page.current_window.resize_to(1280, 900)
+    visit root_path
+
+    links = find("section[aria-labelledby='find-help-heading']").all("a", count: 2)
+    expect(links.map { |link| link.evaluate_script("this.getBoundingClientRect().top") }.uniq.length).to eq(1)
+
+    find("nav[aria-label='Main navigation']").find_link("Sign in").send_keys(:tab)
+    focused = 3.times.map do
+      name = page.evaluate_script("document.activeElement.id || document.activeElement.textContent.trim()")
+      page.active_element.send_keys(:tab)
+      name
+    end
+    expect(focused).to eq(["For myself", "For someone else", "chat_prompt"])
+  end
+
+  it "stacks both choices on a narrow phone screen, easy to press and visible without scrolling" do
+    page.driver.browser.execute_cdp("Emulation.setDeviceMetricsOverride",
+      width: 320, height: 800, deviceScaleFactor: 1, mobile: true)
+    visit root_path
+
+    links = find("section[aria-labelledby='find-help-heading']").all("a", count: 2)
+    boxes = links.map { |link| link.evaluate_script("this.getBoundingClientRect().toJSON()") }
+    expect(boxes.first["bottom"]).to be < boxes.last["top"]
+    expect(boxes.map { |box| box["height"] }).to all(be >= 44)
+    expect(boxes.map { |box| box["left"] }).to all(be >= 0)
+    expect(boxes.map { |box| box["right"] }).to all(be <= 320)
+    expect(boxes.last["bottom"]).to be <= page.evaluate_script("window.innerHeight")
   ensure
     page.driver.browser.execute_cdp("Emulation.clearDeviceMetricsOverride")
   end
@@ -125,8 +144,6 @@ RSpec.describe "Landing page", type: :system do
     articles = features.all("article", count: 3)
     expect(articles.map { |article| article.find("h3").text })
       .to eq(["Ask in plain language", "Local organizations", "Community moderated"])
-    expect(find("section[aria-labelledby='printout-heading']").evaluate_script("this.getBoundingClientRect().bottom"))
-      .to be <= page.evaluate_script("window.innerHeight")
     expect(features).to have_content("Describe what you need and get relevant results from community resources.")
     expect(features).not_to have_content("verified")
 
@@ -150,8 +167,6 @@ RSpec.describe "Landing page", type: :system do
     articles = features.all("article", count: 3)
     positions = articles.map { |article| article.evaluate_script("this.getBoundingClientRect().top") }
     expect(positions).to eq(positions.sort.uniq)
-    expect(find("section[aria-labelledby='printout-heading']").evaluate_script("this.getBoundingClientRect().bottom"))
-      .to be <= page.evaluate_script("window.innerHeight")
     articles.each do |article|
       expect(article.find("h3")).to be_visible
       expect(article.find("p").evaluate_script("this.getBoundingClientRect().left >= 0 && this.getBoundingClientRect().right <= window.innerWidth")).to be(true)
