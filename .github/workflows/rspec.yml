@@ -1,6 +1,10 @@
 name: RSpec CI
 
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
 env:
   BASIC_AUTH_ENABLED: false
 
