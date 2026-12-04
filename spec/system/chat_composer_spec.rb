@@ -19,6 +19,13 @@ RSpec.describe "Chat composer ergonomics", type: :system do
   let(:default_model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }
   let(:alternate_model) { RubyLLM::Model.new(id: "claude-sonnet-4-5", name: "Claude Sonnet", provider: "anthropic") }
 
+  # Clicks a point measured from the element's top-left corner, like a person
+  # tapping the padding of the composer box rather than the field itself.
+  def click_at(element, x, y)
+    width, height = element.evaluate_script("[this.offsetWidth, this.offsetHeight]")
+    page.driver.browser.action.move_to(element.native, (x - width / 2.0).round, (y - height / 2.0).round).click.perform
+  end
+
   def paste_draft(label, text)
     field = find_field(label)
     field.click
@@ -146,5 +153,33 @@ RSpec.describe "Chat composer ergonomics", type: :system do
     expect(page.evaluate_script("document.activeElement.id")).to eq("chat_prompt")
     expect(page).to have_button("Start new chat", disabled: false)
     expect(ChatResponseJob).not_to have_received(:perform_later)
+  end
+
+  it "focuses the field from anywhere inside the composer border, and leaves the controls alone" do
+    visit chat_path(chat)
+    field = find_field("Message")
+    box = find("#new_message").find(:xpath, "..")
+    width, height = box.evaluate_script("[this.offsetWidth, this.offsetHeight]")
+    page.execute_script("document.activeElement.blur()")
+
+    [[6, 6], [width - 6, 6], [6, height - 6], [width / 2, height - 4]].each do |x, y|
+      click_at(box, x, y)
+      expect(field).to match_css(":focus")
+      page.execute_script("document.activeElement.blur()")
+    end
+
+    fill_in "Message", with: "Find meals tonight"
+    field.execute_script("this.setSelectionRange(4, 4)")
+    click_at(box, width / 2, height - 4)
+    expect(field).to match_css(":focus")
+    expect(field.evaluate_script("this.selectionStart")).to eq(4)
+
+    page.execute_script("document.activeElement.blur()")
+    find_field("Model").execute_script('this.dispatchEvent(new MouseEvent("click", {bubbles: true}))')
+    expect(field).not_to match_css(":focus")
+
+    click_button "Send message"
+    expect(page).to have_field("Message", with: "")
+    expect(ChatResponseJob).to have_received(:perform_later).once
   end
 end

@@ -1,5 +1,8 @@
 import { Controller } from "@hotwired/stimulus";
 
+const INTERACTIVE =
+  "a, button, input, select, textarea, label, summary, [contenteditable], [role='button'], [tabindex]";
+
 export default class extends Controller {
   static targets = ["input", "submit", "response"];
 
@@ -82,6 +85,27 @@ export default class extends Controller {
       event.preventDefault();
       this.inputTarget.focus();
     }
+  }
+
+  // The bordered box reads as one input, so a click on its padding or empty
+  // space focuses the text field. Controls inside the box handle their own
+  // clicks, and a click that ends a text selection is left alone.
+  keepFocus(event) {
+    // Stops the field losing focus, and its caret, while someone is typing.
+    if (event.target.closest(INTERACTIVE)) return;
+    if (document.activeElement === this.inputTarget) event.preventDefault();
+  }
+
+  focusInput(event) {
+    if (event.target.closest(INTERACTIVE)) return;
+    if (!window.getSelection().isCollapsed) return;
+
+    const input = this.inputTarget;
+    if (document.activeElement === input) return;
+
+    input.focus();
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
   }
 
   useSuggestion(event) {
