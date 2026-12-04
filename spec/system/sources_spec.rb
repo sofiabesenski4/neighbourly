@@ -56,7 +56,7 @@ RSpec.describe "Sources", type: :system do
       visit root_path
       click_link "Admin console", exact: true
       within("[aria-label='Administration sections']") do
-        expect(page).to have_link("Sources", href: sources_path)
+        expect(page).to have_link("Imports", href: sources_path)
       end
     end
 
@@ -81,7 +81,7 @@ RSpec.describe "Sources", type: :system do
 
     it "shows an empty state when no sources exist" do
       visit sources_path
-      expect(page).to have_content("No sources have been added yet.")
+      expect(page).to have_content("No imports have been added yet.")
     end
 
     it "adds services, rather than resources, through the services form" do
@@ -132,7 +132,7 @@ RSpec.describe "Sources", type: :system do
 
         visit source_path(source)
 
-        expect(page).to have_content("No documents in this source.")
+        expect(page).to have_content("No documents in this import.")
       end
     end
 
@@ -140,7 +140,7 @@ RSpec.describe "Sources", type: :system do
       it "creates a source and ingests documents from an HTML file" do
         visit new_source_path
 
-        fill_in "Source name", with: "Harbour Street Meals"
+        fill_in "Import name", with: "Harbour Street Meals"
         fill_in "Origin URL", with: "https://example.com/meals"
         select "HTML (web page)", from: "Data type"
 
@@ -150,7 +150,7 @@ RSpec.describe "Sources", type: :system do
 
         perform_enqueued_jobs { click_button "Upload and ingest" }
 
-        expect(page).to have_content("Source 'Harbour Street Meals' created. Its documents are being ingested in the background.")
+        expect(page).to have_content("Import 'Harbour Street Meals' created. Its documents are being ingested in the background.")
         expect(page).to have_content("1 document")
         expect(Document.last.content).to include("Free meals daily")
       end
@@ -160,7 +160,7 @@ RSpec.describe "Sources", type: :system do
       it "creates a source and ingests one document per row" do
         visit new_source_path
 
-        fill_in "Source name", with: "Drop-in Centres"
+        fill_in "Import name", with: "Drop-in Centres"
         select "CSV (spreadsheet rows)", from: "Data type"
         check "Fill in each row's service with AI (CSV only)"
 
@@ -169,7 +169,7 @@ RSpec.describe "Sources", type: :system do
 
         perform_enqueued_jobs { click_button "Upload and ingest" }
 
-        expect(page).to have_content("Source 'Drop-in Centres' created. Its documents are being ingested in the background.")
+        expect(page).to have_content("Import 'Drop-in Centres' created. Its documents are being ingested in the background.")
         expect(page).to have_content("2 document")
         # AI's version of a service is saved in Form Entries, so the upload isn't the newest source.
         source = Source.find_by!(name: "Drop-in Centres")
@@ -194,7 +194,7 @@ RSpec.describe "Sources", type: :system do
       it "leaves services as uploaded when AI summaries are not chosen" do
         visit new_source_path
 
-        fill_in "Source name", with: "Drop-in Centres"
+        fill_in "Import name", with: "Drop-in Centres"
         select "CSV (spreadsheet rows)", from: "Data type"
         attach_file "Upload file", create_temp_file("centres.csv", "Name,Address\nHarbour Meals,100 Harbour St\n").path
 
@@ -211,7 +211,7 @@ RSpec.describe "Sources", type: :system do
       it "shows an error and keeps no source when the CSV is malformed" do
         visit new_source_path
 
-        fill_in "Source name", with: "Broken CSV"
+        fill_in "Import name", with: "Broken CSV"
         select "CSV (spreadsheet rows)", from: "Data type"
 
         file = create_temp_file("broken.csv", "Name,Notes\nHarbour,\"unclosed\n")
@@ -220,7 +220,7 @@ RSpec.describe "Sources", type: :system do
         click_button "Upload and ingest"
 
         expect(page).to have_content("File could not be read as CSV")
-        expect(page).to have_field("Source name", with: "Broken CSV")
+        expect(page).to have_field("Import name", with: "Broken CSV")
         expect(Source.count).to eq(0)
       end
     end
@@ -228,7 +228,7 @@ RSpec.describe "Sources", type: :system do
     describe "ingesting in the background" do
       def upload_csv
         visit new_source_path
-        fill_in "Source name", with: "Drop-in Centres"
+        fill_in "Import name", with: "Drop-in Centres"
         select "CSV (spreadsheet rows)", from: "Data type"
         attach_file "Upload file", create_temp_file("centres.csv", "Name\nHarbour Meals\n").path
         click_button "Upload and ingest"
@@ -254,7 +254,7 @@ RSpec.describe "Sources", type: :system do
         allow(IngestSourceJob).to receive(:perform_later).and_return(false)
         upload_csv
 
-        expect(page).to have_content("Source 'Drop-in Centres' was created, but its ingestion could not be started.")
+        expect(page).to have_content("Import 'Drop-in Centres' was created, but its ingestion could not be started.")
         expect(page).to have_content("Ingestion failed")
         expect(page).to have_content("Ingestion could not be queued.")
         expect(Source.last.upload_content).to be_present
@@ -285,7 +285,7 @@ RSpec.describe "Sources", type: :system do
       it "requires a file to be uploaded" do
         visit new_source_path
 
-        fill_in "Source name", with: "No File"
+        fill_in "Import name", with: "No File"
         fill_in "Origin URL", with: "https://example.com/nofile"
         select "HTML (web page)", from: "Data type"
         click_button "Upload and ingest"
@@ -296,7 +296,7 @@ RSpec.describe "Sources", type: :system do
       it "rejects wrong file types for the source type" do
         visit new_source_path
 
-        fill_in "Source name", with: "Wrong Type"
+        fill_in "Import name", with: "Wrong Type"
         fill_in "Origin URL", with: "https://example.com/wrong"
         select "HTML (web page)", from: "Data type"
 
@@ -304,13 +304,13 @@ RSpec.describe "Sources", type: :system do
         attach_file "Upload file", file.path
         click_button "Upload and ingest"
 
-        expect(page).to have_content("File must be an .html file for HTML sources")
+        expect(page).to have_content("File must be an .html file for HTML imports")
       end
 
       it "rejects a non-CSV file for a CSV source" do
         visit new_source_path
 
-        fill_in "Source name", with: "Wrong Type"
+        fill_in "Import name", with: "Wrong Type"
         select "CSV (spreadsheet rows)", from: "Data type"
 
         file = create_temp_file("page.html", "<html><body>test</body></html>")
@@ -342,7 +342,7 @@ RSpec.describe "Sources", type: :system do
         visit sources_path
         click_button "Delete"
 
-        expect(page).to have_content("Source 'To Delete' was deleted.")
+        expect(page).to have_content("Import 'To Delete' was deleted.")
         expect(Source.count).to eq(0)
         expect(Document.count).to eq(0)
       end
@@ -365,7 +365,7 @@ RSpec.describe "Sources", type: :system do
 
     it "does not show the Sources link in the nav" do
       visit root_path
-      expect(page).not_to have_link("Sources")
+      expect(page).not_to have_link("Imports")
     end
   end
 

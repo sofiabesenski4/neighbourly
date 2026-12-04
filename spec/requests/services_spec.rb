@@ -300,7 +300,7 @@ RSpec.describe "Services", type: :request do
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("Community lunch", "Your organization")
-      expect(response.body).not_to include("Night shelter", "Sources", "Moderation")
+      expect(response.body).not_to include("Night shelter", "Imports", "Content Moderation")
     end
 
     it "adds a service to their organization, whichever organization the request names" do

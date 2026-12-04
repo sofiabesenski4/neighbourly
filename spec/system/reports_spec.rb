@@ -34,11 +34,11 @@ RSpec.describe "Reports", type: :system do
   context "as an admin" do
     before { login_as(admin, scope: :user) }
 
-    it "makes Moderation reachable through the admin console" do
+    it "makes Content Moderation reachable through the admin console" do
       visit root_path
       click_link "Admin console", exact: true
       within("[aria-label='Administration sections']") do
-        expect(page).to have_link("Moderation", href: reports_path)
+        expect(page).to have_link("Content Moderation", href: reports_path)
       end
     end
 
@@ -181,7 +181,7 @@ RSpec.describe "Reports", type: :system do
 
     it "does not show the Reports link in the nav" do
       visit root_path
-      expect(page).not_to have_link("Moderation", href: reports_path)
+      expect(page).not_to have_link("Content Moderation", href: reports_path)
     end
   end
 end

@@ -27,7 +27,7 @@ RSpec.describe "Administration interface", type: :system do
     within("nav[aria-label='Main navigation']") { click_link "Admin console", exact: true }
     expect(page).to have_current_path(admin_path)
 
-    {"Users" => users_path, "Sources" => sources_path, "Moderation" => reports_path, "Models" => models_path}.each do |label, destination|
+    {"Users" => users_path, "Imports" => sources_path, "Content Moderation" => reports_path, "Models" => models_path}.each do |label, destination|
       within("nav[aria-label='Administration']") { click_link label, exact: true }
       expect(page).to have_current_path(destination)
       expect(page).to have_css("nav[aria-label='Administration'] a[aria-current='page']", text: label)
@@ -55,8 +55,8 @@ RSpec.describe "Administration interface", type: :system do
         expect(link.evaluate_script("this.getBoundingClientRect().height")).to be >= 44
       end
       expect(page).not_to have_link("Users", href: users_path)
-      expect(page).not_to have_link("Sources", href: sources_path)
-      expect(page).not_to have_link("Moderation", href: reports_path)
+      expect(page).not_to have_link("Imports", href: sources_path)
+      expect(page).not_to have_link("Content Moderation", href: reports_path)
       expect(page).not_to have_link("Models", href: models_path)
       click_link "Admin console", exact: true
     end
@@ -165,9 +165,9 @@ RSpec.describe "Administration interface", type: :system do
     expect(page).to have_field("Email", with: "")
 
     visit new_source_path
-    fill_in "Source name", with: "Community data"
+    fill_in "Import name", with: "Community data"
     click_button "Upload and ingest"
     expect(page).to have_css("[role='alert']", text: "File must be provided")
-    expect(page).to have_field("Source name", with: "Community data")
+    expect(page).to have_field("Import name", with: "Community data")
   end
 end

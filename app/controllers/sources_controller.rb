@@ -28,7 +28,7 @@ class SourcesController < ApplicationController
     end
 
     unless valid_file_type?(file, @source.source_type)
-      @source.errors.add(:file, "must be an .html file for HTML sources, or a .csv file for CSV sources")
+      @source.errors.add(:file, "must be an .html file for HTML imports, or a .csv file for CSV imports")
       render :new, status: :unprocessable_entity and return
     end
 
@@ -40,9 +40,9 @@ class SourcesController < ApplicationController
     @source.assign_attributes(upload_content: raw_content, ingestion_status: :pending)
     if @source.save
       if enqueue_ingestion(@source)
-        redirect_to @source, notice: "Source '#{@source.name}' created. Its documents are being ingested in the background."
+        redirect_to @source, notice: "Import '#{@source.name}' created. Its documents are being ingested in the background."
       else
-        redirect_to @source, alert: "Source '#{@source.name}' was created, but its ingestion could not be started."
+        redirect_to @source, alert: "Import '#{@source.name}' was created, but its ingestion could not be started."
       end
     else
       render :new, status: :unprocessable_entity
@@ -63,7 +63,7 @@ class SourcesController < ApplicationController
     end
 
     @source.destroy!
-    redirect_to sources_path, notice: "Source '#{@source.name}' was deleted.", status: :see_other
+    redirect_to sources_path, notice: "Import '#{@source.name}' was deleted.", status: :see_other
   end
 
   private
