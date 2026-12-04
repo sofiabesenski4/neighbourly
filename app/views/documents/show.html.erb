@@ -1,6 +1,6 @@
 <% content_for :title, @document.title.presence || "Document" %>
 <% content_for :admin_actions do %>
-  <%= link_to "Back to sources", sources_path, class: "admin-button-secondary" %>
+  <%= link_to "Back to imports", sources_path, class: "admin-button-secondary" %>
   <% if @document.service %>
     <%= link_to "Open its service", @document.service, class: "admin-button-primary" %>
   <% else %>
@@ -8,7 +8,7 @@
   <% end %>
 <% end %>
 
-<%= render "admin/page_header", title: @document.title.presence || "Untitled document", description: "A record of what a source or a person said." %>
+<%= render "admin/page_header", title: @document.title.presence || "Untitled document", description: "A record of what an import or a person said." %>
 
 <% link = @document.service_document %>
 <dl class="admin-panel max-w-4xl divide-y divide-stone-100">
