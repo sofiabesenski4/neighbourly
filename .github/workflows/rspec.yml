@@ -9,8 +9,8 @@ env:
   BASIC_AUTH_ENABLED: false
 
 jobs:
-  test:
-    name: test (${{ matrix.ci_node_index }})
+  rspec:
+    name: rspec (${{ matrix.ci_node_index }})
     runs-on: ubuntu-24.04
 
     # Knapsack hands each runner its share of the spec files.
@@ -78,3 +78,12 @@ jobs:
           CI_NODE_TOTAL: ${{ matrix.ci_node_total }}
           CI_NODE_INDEX: ${{ matrix.ci_node_index }}
         run: bundle exec rake knapsack:rspec
+
+  # Main requires a single "test" check, so this reports one result for all runners.
+  test:
+    needs: rspec
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check every runner passed
+        run: test "${{ needs.rspec.result }}" = "success"
