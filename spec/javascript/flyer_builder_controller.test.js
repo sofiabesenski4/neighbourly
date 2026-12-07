@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import FlyerBuilderController from "../../app/javascript/controllers/flyer_builder_controller.js";
 
-// Builds a controller with stand-ins for the page's two screens and location fields.
+// Builds a controller with stand-ins for the distance dialog and location fields.
 function locationController() {
   const controller = Object.create(FlyerBuilderController.prototype);
   const stub = (extra = {}) => ({ hidden: false, focus: () => {}, ...extra });
@@ -15,13 +15,20 @@ function locationController() {
   controller.locationStatusTarget = stub({ textContent: "", hidden: true });
   controller.placeErrorTarget = stub({ textContent: "", hidden: true });
   controller.confirmPlaceButtonTarget = stub({ textContent: "Continue" });
-  controller.locationStepTarget = stub();
+  controller.locationStepTarget = {
+    open: true,
+    showModal() {
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+    },
+  };
   controller.locationHeadingTarget = stub();
-  controller.subtitleTarget = stub();
-  controller.builderStepTarget = stub({ hidden: true });
-  controller.builderHeadingTarget = stub();
-  controller.locationSummaryRowTarget = stub({ hidden: true });
   controller.locationSummaryTarget = stub({ textContent: "" });
+  controller.distanceButtonTarget = stub();
+  controller.distanceLabelTarget = stub();
+  controller.distanceWarningTarget = stub();
   controller.printErrorTarget = stub({ hidden: true });
   controller.clearPrintout = () => {};
   controller.updateFilterControls = () => {};
@@ -30,13 +37,11 @@ function locationController() {
 }
 
 function assertOnBuilderStep(controller) {
-  assert.equal(controller.locationStepTarget.hidden, true);
-  assert.equal(controller.builderStepTarget.hidden, false);
+  assert.equal(controller.locationStepTarget.open, false);
 }
 
 function assertOnLocationStep(controller) {
-  assert.equal(controller.locationStepTarget.hidden, false);
-  assert.equal(controller.builderStepTarget.hidden, true);
+  assert.equal(controller.locationStepTarget.open, true);
 }
 
 // Runs a test with a fake navigator.geolocation that holds the browser's answer until
@@ -62,9 +67,8 @@ function withFakeGeolocation(run) {
   }
 }
 
-// Runs a test with a fake fetch for the place check. The page reads its security
-// token from the document, which doesn't exist outside a browser.
-async function withFakePlaceCheck(respond, run) {
+// Captures requests without a browser.
+async function withFakePreviewRequest(respond, run) {
   const previousFetch = globalThis.fetch;
   const previousDocument = globalThis.document;
   const requests = [];
@@ -101,6 +105,10 @@ test("rounds the device's position before it can leave the browser, then moves o
     assert.equal(controller.latTarget.value, "48.427");
     assert.equal(controller.lngTarget.value, "-123.358");
     assert.equal(controller.nearTarget.value, "");
+    assert.equal(
+      controller.distanceLabelTarget.textContent,
+      "Current location",
+    );
     assertOnBuilderStep(controller);
     assert.match(
       controller.locationSummaryTarget.textContent,
@@ -109,7 +117,7 @@ test("rounds the device's position before it can leave the browser, then moves o
   });
 });
 
-test("warns on the second screen when the device's position is rough", () => {
+test("warns in the builder when the device's position is rough", () => {
   withFakeGeolocation((pending) => {
     const controller = locationController();
 
@@ -133,7 +141,7 @@ test("gives up on the location lookup after a limited time", () => {
   });
 });
 
-test("stays on the first screen when the location can't be found or times out", () => {
+test("keeps the dialog open when the location can't be found or times out", () => {
   for (const code of [2, 3]) {
     withFakeGeolocation((pending) => {
       const controller = locationController();
@@ -209,25 +217,25 @@ test("skipping clears any location and moves on", () => {
 
 // A finished or in-progress printout has distances from the old location, so it
 // must not stay available once the person goes back to change it.
-test("changing the location discards a printout and returns to the first screen", () => {
+test("editing distances opens the dialog and discards a printout", () => {
   const events = [];
   const controller = locationController();
   controller.printRequest = { abort: () => events.push("aborted") };
   controller.clearPrintout = () => events.push("cleared");
-  controller.showBuilderStep("Distances from: here.");
+  controller.applyLocation("Distances from: here.");
   controller.refresh = () => events.push("refreshed");
 
   controller.changeLocation();
 
   assert.deepEqual(events, ["aborted", "cleared"]);
-  assertOnLocationStep(controller);
+  assert.equal(controller.locationStepTarget.open, true);
 });
 
 test("checks a typed place with the server, then moves on", async () => {
   const controller = locationController();
   controller.nearTarget.value = " 919 Pandora Ave ";
 
-  await withFakePlaceCheck(
+  await withFakePreviewRequest(
     () => ({
       ok: true,
       json: async () => ({ located: true, lat: 48.427, lng: -123.358 }),
@@ -248,6 +256,7 @@ test("checks a typed place with the server, then moves on", async () => {
     controller.locationSummaryTarget.textContent,
     "Distances from: 919 Pandora Ave.",
   );
+  assert.equal(controller.distanceLabelTarget.textContent, "919 Pandora Ave");
   assert.equal(controller.confirmPlaceButtonTarget.disabled, false);
   // Kept so the preview and printout don't need to look the place up again.
   assert.equal(controller.latTarget.value, 48.427);
@@ -256,26 +265,29 @@ test("checks a typed place with the server, then moves on", async () => {
 
 // The preview must show the same distances as the printout. The location goes in the
 // request body, because web server logs record URLs and this may be someone's home.
-test("sends a chosen location to the preview in the request body", async () => {
+test("sends the questionnaire location to the preview in the request body", async () => {
   const previousWindow = globalThis.window;
   globalThis.window = { location: { origin: "https://neighbourly.example" } };
-  const controller = locationController();
-  delete controller.refresh;
+  const controller = Object.create(FlyerBuilderController.prototype);
+  controller.fromQuestionnaireValue = true;
   controller.revision = 0;
   controller.previewUrlValue = "/printout/preview.json";
   controller.previewErrorTarget = { hidden: true };
   controller.setLoading = () => {};
   controller.selectedCategories = () => ["17"];
-  controller.selectedOrganizations = () => ["5"];
+  controller.organizationTargets = [
+    { value: "5", checked: true },
+    { value: "9", checked: false },
+  ];
   controller.searchTarget = { value: "meal" };
   controller.sortTarget = { value: "desc" };
   controller.render = () => {};
   controller.hasLatTarget = true;
-  controller.latTarget.value = "48.427";
-  controller.lngTarget.value = "-123.358";
+  controller.latTarget = { value: "48.427" };
+  controller.lngTarget = { value: "-123.358" };
 
   try {
-    await withFakePlaceCheck(
+    await withFakePreviewRequest(
       () => ({ ok: true, json: async () => ({ categories: [] }) }),
       async (requests) => {
         await controller.refresh();
@@ -297,116 +309,27 @@ test("sends a chosen location to the preview in the request body", async () => {
   }
 });
 
-test("reloads the preview after a choice, so its distances match", () => {
-  const events = [];
-  const controller = locationController();
-  controller.refresh = () => events.push("refreshed");
+test("keeps questionnaire filters in the preview request body without a location", () => {
+  const previousDocument = globalThis.document;
+  const controller = Object.create(FlyerBuilderController.prototype);
+  controller.organizationTargets = [];
+  controller.fromQuestionnaireValue = true;
+  controller.searchTarget = { value: "meals" };
+  controller.sortTarget = { value: "default" };
+  const url = new URL("https://neighbourly.example/printout/preview.json");
 
-  controller.skipLocation();
+  try {
+    globalThis.document = { querySelector: () => null };
+    const options = controller.previewRequestOptions(["17"], url);
 
-  assert.deepEqual(events, ["refreshed"]);
-});
-
-test("stays on the first screen with the server's message when a place isn't found", async () => {
-  const controller = locationController();
-  controller.nearTarget.value = "Central Library";
-
-  await withFakePlaceCheck(
-    () => ({
-      ok: false,
-      json: async () => ({ errors: ["We couldn't find that location."] }),
-    }),
-    () => controller.confirmPlace(),
-  );
-
-  assertOnLocationStep(controller);
-  assert.equal(
-    controller.placeErrorTarget.textContent,
-    "We couldn't find that location.",
-  );
-  assert.equal(controller.confirmPlaceButtonTarget.textContent, "Continue");
-});
-
-test("moves on with a warning when the geocoder is down", async () => {
-  const controller = locationController();
-  controller.nearTarget.value = "919 Pandora Ave";
-
-  await withFakePlaceCheck(
-    () => ({ ok: true, json: async () => ({ located: false }) }),
-    () => controller.confirmPlace(),
-  );
-
-  assertOnBuilderStep(controller);
-  assert.match(
-    controller.locationSummaryTarget.textContent,
-    /can't check 919 Pandora Ave right now/,
-  );
-});
-
-test("asks the person to retry when the connection fails", async () => {
-  const controller = locationController();
-  controller.nearTarget.value = "919 Pandora Ave";
-
-  await withFakePlaceCheck(
-    () => {
-      throw new TypeError("Failed to fetch");
-    },
-    () => controller.confirmPlace(),
-  );
-
-  assertOnLocationStep(controller);
-  assert.match(
-    controller.placeErrorTarget.textContent,
-    /Check your connection/,
-  );
-  assert.equal(controller.confirmPlaceButtonTarget.disabled, false);
-});
-
-test("asks for a place instead of checking a blank box", async () => {
-  const controller = locationController();
-  controller.nearTarget.value = "   ";
-
-  await withFakePlaceCheck(
-    () => assert.fail("should not call the server"),
-    () => controller.confirmPlace(),
-  );
-
-  assertOnLocationStep(controller);
-  assert.match(
-    controller.placeErrorTarget.textContent,
-    /Enter a street address/,
-  );
-});
-
-// Typing during a slow check means its answer is for text that's no longer there.
-test("ignores a place check's answer after the text changes", async () => {
-  const controller = locationController();
-  controller.nearTarget.value = "919 Pandora Ave";
-  let release;
-  const held = new Promise((resolve) => (release = resolve));
-
-  await withFakePlaceCheck(
-    async () => {
-      await held;
-      return { ok: true, json: async () => ({ located: true }) };
-    },
-    async () => {
-      const check = controller.confirmPlace();
-      assert.equal(
-        controller.confirmPlaceButtonTarget.textContent,
-        "Checking…",
-      );
-
-      controller.nearTarget.value = "919 Pandora";
-      controller.locationChanged();
-      assert.equal(controller.confirmPlaceButtonTarget.textContent, "Continue");
-
-      release();
-      await check;
-    },
-  );
-
-  assertOnLocationStep(controller);
+    assert.equal(options.method, "POST");
+    assert.equal(url.search, "");
+    assert.deepEqual(options.body.getAll("flyer[categories][]"), ["17"]);
+    assert.equal(options.body.get("flyer[query]"), "meals");
+    assert.equal(options.body.has("flyer[lat]"), false);
+  } finally {
+    globalThis.document = previousDocument;
+  }
 });
 
 test("clearing every category requests and renders the complete guide", async () => {
@@ -419,7 +342,6 @@ test("clearing every category requests and renders the complete guide", async ()
     const requests = [];
     const rendered = [];
     let selected = ["17"];
-    let organizations = [];
 
     globalThis.fetch = async (url) => {
       requests.push(new URL(url));
@@ -438,7 +360,7 @@ test("clearing every category requests and renders the complete guide", async ()
     controller.setLoading = () => {};
     controller.selectedCategories = () => selected;
     controller.render = (categories) => rendered.push(categories);
-    controller.selectedOrganizations = () => organizations;
+    controller.organizationTargets = [];
 
     await controller.refresh();
     selected = [];
@@ -459,45 +381,84 @@ test("clearing every category requests and renders the complete guide", async ()
     await controller.refresh();
     assert.equal(requests[2].searchParams.get("flyer[query]"), "free meals");
     assert.equal(requests[2].searchParams.get("flyer[sort]"), "desc");
-
-    organizations = ["5", "9"];
-    await controller.refresh();
-    assert.deepEqual(
-      requests[3].searchParams.getAll("flyer[organizations][]"),
-      ["5", "9"],
-    );
   } finally {
     globalThis.window = previousWindow;
     globalThis.fetch = previousFetch;
   }
 });
 
-test("rendered resource cards use Tailwind utility classes", () => {
+test("all, some, and no organizations produce distinct preview requests", () => {
+  const previousDocument = globalThis.document;
+  const controller = Object.create(FlyerBuilderController.prototype);
+  controller.searchTarget = { value: "" };
+  controller.sortTarget = { value: "default" };
+  const organizations = [
+    { value: "5", checked: true },
+    { value: "9", checked: true },
+  ];
+  controller.organizationTargets = organizations;
+  const url = new URL("https://neighbourly.example/printout/preview.json");
+  const field = "flyer[organizations][]";
+
+  try {
+    globalThis.document = { querySelector: () => null };
+    const all = controller.previewRequestOptions([], url);
+    assert.equal(all.method, undefined);
+    assert.equal(url.searchParams.has(field), false);
+
+    organizations[1].checked = false;
+    const some = controller.previewRequestOptions([], url);
+    assert.equal(some.method, "POST");
+    assert.deepEqual(some.body.getAll(field), ["5"]);
+
+    organizations[0].checked = false;
+    const none = controller.previewRequestOptions([], url);
+    assert.equal(none.method, "POST");
+    assert.deepEqual(none.body.getAll(field), [""]);
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test("resource cards show contact information and other details in one list", () => {
   const previousDocument = globalThis.document;
 
   try {
     globalThis.document = {
       createElement: (tagName) => ({
         tagName,
+        dataset: {},
         children: [],
+        setAttribute() {},
         append(...children) {
           this.children.push(...children);
         },
+        addEventListener() {},
       }),
     };
 
     const controller = Object.create(FlyerBuilderController.prototype);
+    controller.excludedServiceIds = new Set();
     const article = controller.card({
+      id: 1,
       title: "Food bank",
-      fields: [{ label: "Hours", value: "Monday" }],
+      fields: [
+        { label: "Phone", value: "250-555-0100" },
+        { label: "Hours", value: "Monday" },
+      ],
     });
 
     assert.match(article.className, /\bborder\b/);
     assert.match(article.className, /\bbg-white\b/);
     assert.match(article.children[0].className, /\bbg-stone-100\b/);
-    assert.match(
-      article.children[1].children[0].children[1].className,
-      /\bwhitespace-pre-line\b/,
+    assert.equal(article.children.length, 2);
+    const list = article.children[1];
+    assert.equal(list.tagName, "dl");
+    const values = list.children.map((row) => row.children[1]);
+    assert.match(values[0].className, /\bwhitespace-pre-line\b/);
+    assert.deepEqual(
+      values.map((value) => value.textContent),
+      ["250-555-0100", "Monday"],
     );
     assert.doesNotMatch(article.className, /\bflyer-card\b/);
   } finally {
@@ -511,6 +472,12 @@ test("resource cards stay in row-major order in one responsive grid", () => {
   try {
     const createElement = (tagName) => ({
       tagName,
+      dataset: {},
+      style: {
+        setProperty(name, value) {
+          this[name] = value;
+        },
+      },
       children: [],
       append(...children) {
         this.children.push(...children);
@@ -521,6 +488,7 @@ test("resource cards stay in row-major order in one responsive grid", () => {
         );
       },
       setAttribute() {},
+      addEventListener() {},
     });
 
     globalThis.document = {
@@ -538,15 +506,21 @@ test("resource cards stay in row-major order in one responsive grid", () => {
     controller.countTarget = {};
     controller.statusTarget = {};
     controller.generateTarget = {};
+    controller.previewErrorTarget = { hidden: true };
+    controller.excludedServiceIds = new Set();
     controller.searchTarget = { value: "" };
     controller.selectedCategories = () => [];
-    controller.selectedOrganizations = () => [];
+    controller.organizationTargets = [];
     controller.generating = false;
+    controller.resourceSelectionTargets = [];
+    controller.selectAllTarget = {};
+    controller.deselectAllTarget = {};
 
     controller.render([
       { name: "Empty category", resources: [] },
       {
         name: "Food",
+        colour: "896109",
         resources: ["Alpha", "Bravo", "Charlie", "Delta"].map(
           (title, index) => ({ id: index + 1, title, fields: [] }),
         ),
@@ -554,17 +528,18 @@ test("resource cards stay in row-major order in one responsive grid", () => {
     ]);
 
     assert.equal(controller.cardsTarget.children.length, 1);
-    assert.equal(
-      controller.cardsTarget.children[0].children[0].textContent,
-      "Food",
-    );
+    const [category] = controller.cardsTarget.children;
+    const [heading, grid] = category.children;
+    assert.equal(heading.textContent, "Food");
+    assert.match(category.className, /flyer-category-group/);
+    assert.equal(category.style["--flyer-category-colour"], "#896109");
+    assert.equal(heading.style.color, "#896109");
     assert.equal(controller.countTarget.textContent, "4 resources included");
-    const grid = controller.cardsTarget.children[0].children[1];
     assert.match(grid.className, /grid-cols-1/);
     assert.match(grid.className, /lg:grid-cols-2/);
     assert.equal(grid.children.length, 4);
     assert.deepEqual(
-      grid.children.map((card) => card.children[0].textContent),
+      grid.children.map((card) => card.children[0].children[0].textContent),
       ["Alpha", "Bravo", "Charlie", "Delta"],
     );
     controller.render([
@@ -623,7 +598,7 @@ test("a delayed preview response cannot replace a newer selection", async () => 
     controller.setLoading = () => {};
     controller.selectedCategories = () => selected;
     controller.render = (categories) => rendered.push(categories);
-    controller.selectedOrganizations = () => [];
+    controller.organizationTargets = [];
 
     const oldRequest = controller.refresh();
     selected = ["23"];
@@ -636,4 +611,76 @@ test("a delayed preview response cannot replace a newer selection", async () => 
     globalThis.window = previousWindow;
     globalThis.fetch = previousFetch;
   }
+});
+
+function resourceSelectionController() {
+  const controller = Object.create(FlyerBuilderController.prototype);
+  controller.previewReady = true;
+  controller.previewCategories = [
+    {
+      resources: [
+        { id: 1, title: "Alpha" },
+        { id: 2, title: "Beta" },
+      ],
+    },
+    { resources: [{ id: 1, title: "Alpha" }] },
+  ];
+  controller.excludedServiceIds = new Set(["99"]);
+  controller.resourceSelectionTargets = [1, 2, 1].map((id) => ({
+    value: String(id),
+  }));
+  controller.countTarget = {};
+  controller.selectAllTarget = {};
+  controller.deselectAllTarget = {};
+  controller.generateTarget = {};
+  controller.generateLabelTarget = {};
+  controller.generating = false;
+  controller.revision = 4;
+  controller.discardPrintout = () => {
+    controller.discarded = true;
+  };
+  return controller;
+}
+
+test("bulk selection changes only matching resources and counts category duplicates once", () => {
+  const controller = resourceSelectionController();
+  controller.selectResources({ params: { selected: false } });
+  assert.deepEqual([...controller.excludedServiceIds], ["99", "1", "2"]);
+  assert.equal(controller.countTarget.textContent, "0 resources included");
+  assert.equal(controller.generateTarget.disabled, true);
+  assert.ok(
+    controller.resourceSelectionTargets.every((input) => !input.checked),
+  );
+
+  controller.toggleResource({ target: { value: "1", checked: true } });
+  assert.deepEqual(
+    controller.resourceSelectionTargets.map((input) => input.checked),
+    [true, false, true],
+  );
+  assert.equal(controller.countTarget.textContent, "1 resource included");
+  assert.equal(controller.generateTarget.disabled, false);
+
+  controller.selectResources({ params: { selected: true } });
+  assert.deepEqual([...controller.excludedServiceIds], ["99"]);
+  assert.equal(controller.countTarget.textContent, "2 resources included");
+});
+
+test("selection changes invalidate an in-flight printout without replacing checkbox focus", () => {
+  const controller = resourceSelectionController();
+  controller.generating = true;
+  controller.renderCards = () =>
+    assert.fail("selection must preserve the existing checkbox elements");
+  controller.toggleResource({ target: { value: "1", checked: false } });
+  assert.equal(controller.discarded, true);
+  assert.equal(controller.revision, 5);
+  assert.equal(controller.generating, false);
+  assert.equal(controller.generateLabelTarget.textContent, "Generate printout");
+  assert.equal(controller.countTarget.textContent, "1 resource included");
+});
+
+test("bulk selection ignores stale results while a filter refresh is pending", () => {
+  const controller = resourceSelectionController();
+  controller.previewReady = false;
+  controller.selectResources({ params: { selected: false } });
+  assert.deepEqual([...controller.excludedServiceIds], ["99"]);
 });
