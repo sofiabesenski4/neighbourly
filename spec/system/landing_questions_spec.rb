@@ -155,7 +155,6 @@ RSpec.describe "Landing question composer", type: :system do
     find("nav[aria-label='Main navigation']").click_link "Printout", exact: true
     expect(page).to have_current_path(new_flyer_path)
     expect(page.evaluate_script("window.guestPrintoutViolations")).to eq([])
-    click_button "Skip distances"
     click_button "Generate printout"
     expect(page).to have_link("Open printout", href: /\Ablob:/)
     expect(find_link("Open printout")[:target]).to eq("_blank")
@@ -171,6 +170,28 @@ RSpec.describe "Landing question composer", type: :system do
     find("nav[aria-label='Main navigation']").click_link "Chat", exact: true
     expect(page).to have_current_path(conversation)
     expect(page).to have_content("Find a meal near downtown")
+  end
+
+  # Both choices act alike. The questionnaire couldn't keep the conversation: its answers
+  # load whole new pages, and only the open page holds the key to a guest's conversation.
+  ["For myself", "For someone else"].each do |choice|
+    it "lets go of a guest conversation when someone looks for help #{choice.downcase}" do
+      visit root_path
+      fill_in "What are you looking for?", with: "Find a meal near downtown"
+      click_button "Start chat", exact: true
+      expect(page).to have_content("Find a meal near downtown")
+      conversation = guest_chat_path(Chat.last)
+
+      navigation = "nav[aria-label='Main navigation']"
+      find(navigation).click_link "neighbourly", exact: true
+      expect(find(navigation)).to have_link("Chat", href: conversation)
+      click_link choice
+      expect(page).to have_css("body[data-guest-support-page='false']", visible: :all)
+      find(navigation).click_link "Chat", exact: true
+
+      expect(page).to have_current_path(new_chat_path)
+      expect(page).to have_no_content("Find a meal near downtown")
+    end
   end
 
   it "keeps the signed-in visitor's question editable after a failed start" do

@@ -8,27 +8,15 @@
 #     MovieGenre.find_or_create_by!(name: genre_name)
 #   end
 
-category_names = [
-  "Meals",
-  "Shelters",
-  "Harm Reduction Resources",
-  "Supervised Consumption",
-  "Substance Use Support",
-  "Food Banks",
-  "Computer & Internet",
-  "Showers",
-  "Health Care",
-  "Clothing",
-  "Youth Services",
-  "Legal Support",
-  "Employment Support",
-  "Indigenous Support",
-  "Housing Services",
-  "Mental Health Support"
-]
-
-category_names.each do |name|
+YAML.safe_load_file(Rails.root.join("db/category_names.yml")).each do |name|
   Category.find_or_create_by!(name: name)
+end
+
+YAML.safe_load_file(Rails.root.join("db/category_groups.yml")).each do |parent_name, child_names|
+  parent = Category.find_or_create_by!(name: parent_name)
+  Category.where(name: child_names, parent_id: nil).find_each do |child|
+    child.update!(parent: parent)
+  end
 end
 
 # Real resource listings to develop against. Not loaded in other environments,

@@ -8,13 +8,36 @@ class Flyer
 
   DEFAULT_SORT = "default"
   DISTANCE_SORT = "distance"
+  SELECTION_SORT = "selection"
   SORT_OPTIONS = {"Category" => DEFAULT_SORT, "Name (A–Z)" => "asc", "Name (Z–A)" => "desc", "Distance" => DISTANCE_SORT}.freeze
   QUERY_LIMIT = 160
+  DETAIL_LEVELS = %w[summary detailed].freeze
+  DEFAULT_INCLUDE_MAP = "yes"
+  DEFAULT_TEXT_SIZE = "15.5"
+  TEXT_SIZE_PRESETS = {"Small" => "12", "Medium" => DEFAULT_TEXT_SIZE, "Large" => "20"}.freeze
+  MIN_TEXT_SIZE = 8
+  MAX_TEXT_SIZE = 25
+  TEXT_SIZE_STEP = 0.5
+  DETAIL_FIELDS = {
+    "service" => ["Services"].freeze,
+    "address" => %w[Address City].freeze,
+    "distance" => ["Distance"].freeze,
+    "phone" => ["Phone"].freeze,
+    "eligibility" => ["Ages served", "Eligibility"].freeze,
+    "notes" => ["Notes"].freeze,
+    "intake" => ["Intake"].freeze
+  }.freeze
+  PDF_DETAIL_KEYS = %w[service address distance phone].freeze
 
   attribute :categories, default: -> { [] }
-  attribute :organizations, default: -> { [] }
+  attribute :service_ids
+  attribute :organizations
   attribute :query, :string, default: ""
   attribute :sort, :string, default: DEFAULT_SORT
+  attribute :detail_level, :string, default: "detailed"
+  attribute :include_map, default: DEFAULT_INCLUDE_MAP
+  attribute :text_size
+  attribute :details
 
   # Optional place to measure distances from, as typed. FlyerOrigin looks it up when
   # the printout is generated, not here, because validating also runs for the live
@@ -22,17 +45,22 @@ class Flyer
   attribute :near, :string
 
   # Where the chosen location is, once it's known: from "Use my location", which the
-  # browser's Geolocation API provides, or from checking a typed place on the first
-  # screen. They arrive as text from hidden form fields.
+  # browser's Geolocation API provides, or from checking a typed place.
+  # They arrive as text from hidden form fields.
   attribute :lat, :string
   attribute :lng, :string
 
   validates :near, length: {maximum: 200}
   validate :categories_are_available
+  validate :service_ids_are_usable
   validate :organizations_are_available
   validate :coordinates_are_usable
   validates :query, length: {maximum: QUERY_LIMIT}
-  validates :sort, inclusion: {in: SORT_OPTIONS.values}
+  validates :sort, inclusion: {in: SORT_OPTIONS.values + [SELECTION_SORT]}
+  validates :detail_level, inclusion: {in: DETAIL_LEVELS}
+  validates :include_map, inclusion: {in: %w[yes no], message: "must be yes or no"}
+  validate :text_size_is_supported
+  validate :details_are_supported
 
   # Use the same persisted categories as the resource form. String IDs match
   # submitted checkbox values without coercing malformed input into an ID.
@@ -51,7 +79,13 @@ class Flyer
   end
 
   def organizations=(value)
-    super(Array(value).compact_blank.map(&:to_s).uniq)
+    super(value.nil? ? nil : Array(value).compact_blank.map(&:to_s).uniq)
+  end
+
+  # A missing list is the standard form submission. An explicit empty list
+  # means the person removed every resource from their printout.
+  def service_ids=(value)
+    super(value.nil? ? nil : Array(value).compact_blank.map(&:to_s).uniq)
   end
 
   def near=(value)
@@ -85,13 +119,44 @@ class Flyer
 
   def filters
     {categories: categories}.tap do |filters|
-      filters[:organizations] = organizations if organizations.any?
+      filters[:organizations] = organizations unless organizations.nil?
       filters[:query] = query if query.present?
       filters[:sort] = sort if sort != DEFAULT_SORT
     end
   end
 
+  def pdf_options
+    {}.tap do |options|
+      options[:detail_level] = detail_level if sort == SELECTION_SORT && detail_level == "summary"
+      options[:include_map] = false if include_map == "no"
+      options[:text_size_px] = text_size.to_f if text_size
+      hidden_labels = DETAIL_FIELDS.values_at(*(PDF_DETAIL_KEYS - selected_details)).flatten
+      options[:hidden_detail_labels] = hidden_labels if hidden_labels.any?
+    end
+  end
+
+  def selected_details
+    return DETAIL_FIELDS.keys if details.nil? || errors[:details].any?
+
+    details.reject(&:empty?).uniq
+  end
+
   private
+
+  def details_are_supported
+    return if details.nil?
+    return if details.is_a?(Array) && details.all? { |key| key == "" || DETAIL_FIELDS.key?(key) }
+
+    errors.add(:details, "must be a list of supported resource details")
+  end
+
+  def text_size_is_supported
+    return if text_size.nil?
+    return if /\A\d{1,2}(?:\.[05]0*)?\z/.match?(text_size) &&
+      text_size.to_f.between?(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
+
+    errors.add(:text_size, "must be between #{MIN_TEXT_SIZE} and #{MAX_TEXT_SIZE} pixels in #{TEXT_SIZE_STEP} pixel increments")
+  end
 
   def coordinates_are_usable
     return if lat.nil? && lng.nil?
@@ -101,6 +166,8 @@ class Flyer
   end
 
   def organizations_are_available
+    return if organizations.blank?
+
     if (unknown = organizations - self.class.available_organizations.keys).any?
       errors.add(:organizations, "include unknown options: #{unknown.join(", ")}")
     end
@@ -109,6 +176,16 @@ class Flyer
   def categories_are_available
     if (unknown = categories - self.class.available_categories.keys).any?
       errors.add(:categories, "include unknown options: #{unknown.join(", ")}")
+    end
+  end
+
+  def service_ids_are_usable
+    return if service_ids.nil? && sort != SELECTION_SORT
+
+    if service_ids.blank?
+      errors.add(:base, "Choose at least one resource to include in your printout.")
+    elsif service_ids.any? { |id| !id.match?(/\A[1-9][0-9]{0,18}\z/) || id.to_i > 2**63 - 1 }
+      errors.add(:base, "The selected resources could not be read.")
     end
   end
 end

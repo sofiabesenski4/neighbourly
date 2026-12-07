@@ -1,18 +1,28 @@
 import { Controller } from "@hotwired/stimulus";
+import {
+  describeAccuracy,
+  deviceLocationSupported,
+  requestDeviceLocation,
+} from "../lib/device_location.js";
 
 const DEFAULT_SORT = "default";
 const DISTANCE_SORT = "distance";
+const ADD_DISTANCES = "Add distances";
 
 export default class extends Controller {
   static targets = [
     "form",
     "category",
+    "categoryMarker",
+    "categoryGroup",
     "organization",
     "toolbar",
     "sidebar",
     "desktopSearch",
     "desktopSort",
     "desktopSortOption",
+    "advancedFilters",
+    "resourceDetail",
     "searchField",
     "search",
     "sort",
@@ -24,9 +34,13 @@ export default class extends Controller {
     "clearSearchOrder",
     "cards",
     "count",
+    "resourceSelection",
+    "selectAll",
+    "deselectAll",
     "status",
     "generate",
     "generateLabel",
+    "printSettings",
     "previewError",
     "previewErrorMessage",
     "printError",
@@ -43,38 +57,84 @@ export default class extends Controller {
     "skipLocation",
     "locationStep",
     "locationHeading",
-    "builderStep",
-    "builderHeading",
-    "locationSummaryRow",
     "locationSummary",
-    "subtitle",
+    "desktopActions",
+    "previewActions",
+    "mobileDistances",
+    "distanceButton",
+    "distanceLabel",
+    "distanceWarning",
   ];
-  static values = { previewUrl: String, locateUrl: String };
+  static values = {
+    previewUrl: String,
+    locateUrl: String,
+    fromQuestionnaire: Boolean,
+    guided: Boolean,
+  };
 
   connect() {
     this.revision = (this.revision || 0) + 1;
     this.hasResults = false;
     this.generating = false;
+    this.excludedServiceIds = new Set();
+    this.previewReady = false;
     this.locationRequest = 0;
-    // Browsers can restore a page's old field values, but not which screen it was on.
-    // Starting clean on the first screen means a location is never used invisibly.
-    this.forgetLocationChoice();
-    const supported = Boolean(navigator.geolocation);
+    this.locationBeforeEdit = null;
+    if (this.guidedValue) {
+      this.resourceIds = new Set(
+        this.resourceSelectionTargets.map((input) => input.value),
+      );
+      this.resourceSelectionTargets.forEach((input) => {
+        if (!input.checked) this.excludedServiceIds.add(input.value);
+      });
+      this.previewReady = true;
+      this.updateSelectionControls();
+      return;
+    }
+    const supported = deviceLocationSupported();
     this.useLocationTarget.hidden = !supported;
     this.locationNoteTarget.hidden = !supported;
     this.confirmPlaceButtonTarget.hidden = false;
     this.skipLocationTarget.hidden = false;
-    this.showLocationStep();
-    // The guide loads behind the first screen, so it's ready when the person moves on.
+    this.distanceButtonTarget.hidden = false;
     this.toolbarTarget.hidden = false;
     this.sidebarTarget.classList.add("hidden");
     this.layoutChanged();
+    this.updateResourceDetails();
+    if (this.latTarget.value && this.lngTarget.value) {
+      this.distanceLabelTarget.textContent =
+        this.nearTarget.value || "Provided location";
+    }
     this.updateFilterControls();
     this.refresh();
   }
 
+  closePrintSettingsOutside(event) {
+    const settings = this.printSettingsTarget;
+    if (settings.open && !settings.contains(event.target))
+      settings.open = false;
+  }
+
   disconnect() {
     this.beforeCache();
+  }
+
+  categoryMarkerTargetConnected(marker) {
+    marker.style.backgroundColor = `#${marker.dataset.categoryColour}`;
+  }
+
+  categoryGroupTargetConnected(section) {
+    this.applyCategoryColour(
+      section,
+      section.querySelector("h3"),
+      section.dataset.categoryColour,
+    );
+  }
+
+  applyCategoryColour(section, heading, colour) {
+    const hex = `#${colour}`;
+    section.style.setProperty("--flyer-category-colour", hex);
+    heading.style.color = hex;
   }
 
   beforeCache() {
@@ -82,9 +142,20 @@ export default class extends Controller {
     clearTimeout(this.debounce);
     this.previewRequest?.abort();
     this.printRequest?.abort();
-    this.closeFilters();
+    if (this.hasFilterDialogTarget) this.closeFilters();
     this.clearPrintout();
-    this.forgetLocationChoice();
+    if (this.hasLocationStepTarget) {
+      if (this.locationBeforeEdit) this.closeDistanceDialog();
+      this.locationBeforeEdit = null;
+      this.forgetLocationChoice();
+      this.nearTarget.value = "";
+      this.locationSummaryTarget.textContent = "";
+      this.distanceLabelTarget.textContent = ADD_DISTANCES;
+      this.distanceWarningTarget.textContent = "";
+    } else if (this.hasLatTarget) {
+      this.latTarget.value = "";
+      this.lngTarget.value = "";
+    }
     this.generateLabelTarget.textContent = "Generate printout";
   }
 
@@ -102,42 +173,55 @@ export default class extends Controller {
     this.debounce = setTimeout(() => this.refresh(), 300);
   }
 
-  // The first screen: where distances are measured from. The person has to make a
-  // choice here, even if that choice is to skip, before seeing the second screen.
-  showLocationStep() {
-    this.locationStepTarget.hidden = false;
-    this.builderStepTarget.hidden = true;
-    this.locationSummaryRowTarget.hidden = true;
-    // "Choose what to include" describes the second screen, not this one.
-    this.subtitleTarget.hidden = true;
-  }
-
-  // The second screen: categories and preview, with a line saying what was chosen.
-  // Focus moves to its heading so keyboard and screen reader users follow the change.
-  // The preview reloads because its distances depend on the choice just made.
-  showBuilderStep(summary) {
+  applyLocation(summary = "", { warn = false, locationLabel = "" } = {}) {
+    const hasLocation = Boolean(this.latTarget.value && this.lngTarget.value);
     this.locationSummaryTarget.textContent = summary;
-    this.locationSummaryRowTarget.hidden = false;
-    this.locationStepTarget.hidden = true;
-    this.builderStepTarget.hidden = false;
-    this.subtitleTarget.hidden = false;
+    this.locationSummaryTarget.hidden = !summary;
+    this.distanceWarningTarget.textContent = warn ? summary : "";
+    this.distanceWarningTarget.hidden = !warn;
+    this.distanceLabelTarget.textContent = hasLocation
+      ? locationLabel
+      : ADD_DISTANCES;
+    this.locationBeforeEdit = null;
+    this.closeDistanceDialog();
     this.updateFilterControls();
-    this.builderHeadingTarget.focus();
+    this.distanceButtonTarget.focus();
     this.refresh();
   }
 
-  // Back to the first screen. Any printout is discarded, because its distances are
-  // for the choice being changed. Selected categories and the preview are kept.
   changeLocation() {
+    this.locationBeforeEdit = {
+      near: this.nearTarget.value,
+      lat: this.latTarget.value,
+      lng: this.lngTarget.value,
+    };
     this.discardPrintout();
-    this.showLocationStep();
+    this.locationStepTarget.hidden = false;
+    this.locationStepTarget.showModal();
     this.locationHeadingTarget.focus();
+  }
+
+  cancelLocation() {
+    if (!this.locationBeforeEdit) return;
+    const { near, lat, lng } = this.locationBeforeEdit;
+    this.forgetLocationChoice();
+    this.nearTarget.value = near;
+    this.latTarget.value = lat;
+    this.lngTarget.value = lng;
+    this.locationBeforeEdit = null;
+    this.closeDistanceDialog();
+    this.distanceButtonTarget.focus();
+  }
+
+  closeDistanceDialog() {
+    this.locationStepTarget.close();
+    this.locationStepTarget.hidden = true;
   }
 
   skipLocation() {
     this.forgetLocationChoice();
     this.nearTarget.value = "";
-    this.showBuilderStep("Distances won't be shown on your printout.");
+    this.applyLocation();
   }
 
   // Typing a place replaces any device location, so only one is ever sent.
@@ -145,9 +229,7 @@ export default class extends Controller {
     this.forgetLocationChoice();
   }
 
-  // Checks a typed place before moving on, so a place we can't find is corrected here
-  // rather than discovered after choosing categories. The coordinates it returns are
-  // kept for the preview and printout, so the place is only looked up this once.
+  // Keep the checked coordinates for both the preview and the printout.
   async confirmPlace() {
     const place = this.nearTarget.value.trim();
     this.forgetLocationChoice();
@@ -183,12 +265,15 @@ export default class extends Controller {
       } else if (data.located) {
         this.latTarget.value = data.lat;
         this.lngTarget.value = data.lng;
-        this.showBuilderStep(`Distances from: ${place}.`);
+        this.applyLocation(`Distances from: ${place}.`, {
+          locationLabel: place,
+        });
       } else {
         // The geocoder is down. The guide can still print, so this shouldn't stop
         // the person. The printout itself explains any missing distances.
-        this.showBuilderStep(
+        this.applyLocation(
           `We can't check ${place} right now, so your printout may not show distances.`,
+          { warn: true },
         );
       }
     } catch (error) {
@@ -213,9 +298,7 @@ export default class extends Controller {
     this.placeErrorTarget.hidden = false;
   }
 
-  // A printout made for the previous location would show the wrong distances, so
-  // it's discarded as soon as the location changes. The preview stays as it is,
-  // because the location only affects the printout.
+  // Remove any generated or pending printout when the builder's inputs change.
   discardPrintout() {
     this.printRequest?.abort();
     this.clearPrintout();
@@ -229,43 +312,33 @@ export default class extends Controller {
     this.forgetLocationChoice();
     const request = this.locationRequest;
     this.showLocationStatus("Finding your location…");
-    navigator.geolocation.getCurrentPosition(
+    requestDeviceLocation(
       (position) => {
-        // The person typed a place or cleared this while the browser was working.
         if (request !== this.locationRequest) return;
-        this.applyDevicePosition(position.coords);
+        this.applyDevicePosition(position);
       },
-      (error) => {
+      (message) => {
         if (request !== this.locationRequest) return;
-        this.showLocationStatus(
-          // 1 is the Geolocation API's PERMISSION_DENIED.
-          error.code === 1
-            ? "Location access is turned off for this site. You can type a nearby place instead."
-            : "We couldn't find your location. You can try again or type a nearby place instead.",
-        );
+        this.showLocationStatus(message);
       },
-      // A rough, recent position is enough, and much faster than waiting for GPS.
-      { timeout: 10000, maximumAge: 60000 },
     );
   }
 
-  // Rounds to 3 decimal places, about 100 m, before the position leaves the browser.
-  applyDevicePosition({ latitude, longitude, accuracy }) {
-    this.latTarget.value = latitude.toFixed(3);
-    this.lngTarget.value = longitude.toFixed(3);
+  applyDevicePosition({ lat, lng, accuracy }) {
+    this.latTarget.value = lat;
+    this.lngTarget.value = lng;
     this.nearTarget.value = "";
     this.locationStatusTarget.hidden = true;
-    this.showBuilderStep(this.deviceLocationMessage(accuracy));
-  }
-
-  // Laptops estimate their position from nearby Wi-Fi and can be far off. Saying how
-  // accurate it is lets someone spot that before relying on the distances.
-  deviceLocationMessage(accuracy) {
-    if (accuracy >= 1000) {
-      const km = Math.round(accuracy / 1000);
-      return `Distances from your location, which may be off by about ${km} km. If that's too far, change it to a nearby place.`;
-    }
-    return `Distances from your location (accurate to about ${Math.round(accuracy)} m).`;
+    const { rough, text } = describeAccuracy(accuracy);
+    const summary = rough
+      ? "Distances from your location, which " +
+        text +
+        ". If that’s too far, change it to a nearby place."
+      : "Distances from your location (" + text + ").";
+    this.applyLocation(summary, {
+      warn: rough,
+      locationLabel: "Current location",
+    });
   }
 
   // Clears whichever location was chosen, along with any messages about it. Moving on
@@ -288,21 +361,21 @@ export default class extends Controller {
     this.locationStatusTarget.hidden = false;
   }
 
-  // With a location chosen, the preview needs it to show the same distances as the
-  // printout. It goes in a POST body rather than the URL, because web server logs
-  // record URLs, and this may be someone's home. Categories have to go in the body with
-  // it: Rails doesn't combine a `flyer` from the URL with one from the body, it keeps
-  // only the URL's, which would lose the location.
+  // Keep questionnaire answers and locations in the POST body so they stay out
+  // of URLs. Rails takes the complete flyer input from either the URL or the body.
   previewRequestOptions(categories, url) {
     const headers = { Accept: "application/json" };
     const query = this.searchTarget.value.trim();
     const sort = this.sortTarget.value;
-    if (!this.hasLatTarget || !this.latTarget.value) {
+    const organizations = this.selectedOrganizations();
+    const filterByOrganizations =
+      organizations.length < this.organizationTargets.length;
+    const lat =
+      this.locationBeforeEdit?.lat ??
+      (this.hasLatTarget ? this.latTarget.value : "");
+    if (!this.fromQuestionnaireValue && !lat && !filterByOrganizations) {
       categories.forEach((key) =>
         url.searchParams.append("flyer[categories][]", key),
-      );
-      this.selectedOrganizations().forEach((key) =>
-        url.searchParams.append("flyer[organizations][]", key),
       );
       if (query) url.searchParams.set("flyer[query]", query);
       if (sort !== DEFAULT_SORT) url.searchParams.set("flyer[sort]", sort);
@@ -311,13 +384,21 @@ export default class extends Controller {
 
     const body = new FormData();
     categories.forEach((key) => body.append("flyer[categories][]", key));
-    this.selectedOrganizations().forEach((key) =>
-      body.append("flyer[organizations][]", key),
-    );
+    if (filterByOrganizations) {
+      // A blank value keeps a cleared selection distinct from an omitted filter.
+      (organizations.length ? organizations : [""]).forEach((key) =>
+        body.append("flyer[organizations][]", key),
+      );
+    }
     if (query) body.append("flyer[query]", query);
     if (sort !== DEFAULT_SORT) body.append("flyer[sort]", sort);
-    body.append("flyer[lat]", this.latTarget.value);
-    body.append("flyer[lng]", this.lngTarget.value);
+    if (lat) {
+      body.append("flyer[lat]", lat);
+      body.append(
+        "flyer[lng]",
+        this.locationBeforeEdit?.lng ?? this.lngTarget.value,
+      );
+    }
     return {
       method: "POST",
       body,
@@ -363,10 +444,31 @@ export default class extends Controller {
   }
 
   layoutChanged() {
+    if (this.guidedValue) return;
     const desktop = window.matchMedia("(min-width: 40rem)").matches;
     const destination = desktop ? this.desktopSearchTarget : this.toolbarTarget;
     if (this.searchFieldTarget.parentElement !== destination)
       destination.prepend(this.searchFieldTarget);
+    const nextControl = desktop
+      ? this.desktopSortTarget
+      : this.filterButtonTarget;
+    const advanced = this.advancedFiltersTarget;
+    if (advanced.nextElementSibling !== nextControl) {
+      advanced.open = false;
+      nextControl.before(advanced);
+    }
+    const distanceDestination = desktop
+      ? this.desktopActionsTarget
+      : this.mobileDistancesTarget;
+    if (this.distanceButtonTarget.parentElement !== distanceDestination)
+      distanceDestination.prepend(this.distanceButtonTarget);
+    const generateDestination = desktop
+      ? this.desktopActionsTarget
+      : this.previewActionsTarget;
+    if (this.generateTarget.parentElement !== generateDestination) {
+      this.printSettingsTarget.open = false;
+      generateDestination.append(this.generateTarget, this.printSettingsTarget);
+    }
     this.desktopSearchTarget.hidden = !desktop;
     if (!desktop) this.desktopSortTarget.open = false;
     if (desktop && this.filterDialogTarget.open) this.closeFilters();
@@ -378,16 +480,37 @@ export default class extends Controller {
     this.desktopSortTarget.querySelector("summary").focus();
   }
 
-  hoverDesktopSort(event) {
-    if (event.pointerType === "mouse") this.desktopSortTarget.open = true;
+  closeDesktopSortOutside(event) {
+    const sort = this.desktopSortTarget;
+    if (sort.open && !sort.contains(event.target)) sort.open = false;
   }
 
-  leaveDesktopSort(event) {
-    if (
-      event.pointerType === "mouse" &&
-      !this.desktopSortTarget.contains(document.activeElement)
-    )
-      this.desktopSortTarget.open = false;
+  closeAdvancedFilters() {
+    const advanced = this.advancedFiltersTarget;
+    if (!advanced.open) return;
+
+    advanced.open = false;
+    advanced.querySelector("summary").focus();
+  }
+
+  closeAdvancedFiltersOutside(event) {
+    const advanced = this.advancedFiltersTarget;
+    if (advanced.open && !advanced.contains(event.target))
+      advanced.open = false;
+  }
+
+  updateResourceDetails(event) {
+    this.hiddenDetailLabels = new Set(
+      this.resourceDetailTargets
+        .filter((input) => !input.checked)
+        .flatMap((input) => input.dataset.fieldLabels.split(",")),
+    );
+    for (const row of this.cardsTarget.querySelectorAll(
+      "[data-detail-label]",
+    )) {
+      row.hidden = this.hiddenDetailLabels.has(row.dataset.detailLabel);
+    }
+    if (event) this.discardPrintout();
   }
 
   applyDesktopSort(event) {
@@ -397,8 +520,8 @@ export default class extends Controller {
   }
 
   resetDraft() {
-    this.draftCategoryTargets.forEach((input) => (input.checked = false));
-    this.draftOrganizationTargets.forEach((input) => (input.checked = false));
+    this.draftCategoryTargets.forEach((input) => (input.checked = true));
+    this.draftOrganizationTargets.forEach((input) => (input.checked = true));
     this.draftSortTarget.value = DEFAULT_SORT;
   }
 
@@ -433,29 +556,29 @@ export default class extends Controller {
   updateFilterControls() {
     const canSortByDistance =
       this.latTarget.value !== "" && this.lngTarget.value !== "";
-    if (!canSortByDistance && this.sortTarget.value === DISTANCE_SORT)
-      this.sortTarget.value = DEFAULT_SORT;
+    if (!canSortByDistance) {
+      if (this.sortTarget.value === DISTANCE_SORT)
+        this.sortTarget.value = DEFAULT_SORT;
+      if (this.draftSortTarget.value === DISTANCE_SORT)
+        this.draftSortTarget.value = DEFAULT_SORT;
+    }
     this.draftSortTarget.querySelector(
       `option[value="${DISTANCE_SORT}"]`,
     ).disabled = !canSortByDistance;
     const customOrder = this.sortTarget.value !== DEFAULT_SORT;
     this.desktopSortOptionTargets.forEach((option) => {
       const order = option.dataset.flyerBuilderOrderParam;
-      if (order === DISTANCE_SORT) {
-        option.disabled = !canSortByDistance;
-        option.title = canSortByDistance
-          ? ""
-          : "Choose a starting location to sort by distance";
-      }
+      option.disabled = order === DISTANCE_SORT && !canSortByDistance;
       option.setAttribute(
         "aria-pressed",
         String(order === this.sortTarget.value),
       );
     });
+    const categoryCount = this.selectedCategories().length;
     const filtersActive =
       customOrder ||
-      this.selectedCategories().length > 0 ||
-      this.selectedOrganizations().length > 0;
+      (categoryCount > 0 && categoryCount < this.categoryTargets.length) ||
+      this.selectedOrganizations().length < this.organizationTargets.length;
     this.filterButtonTarget.dataset.active = String(filtersActive);
     this.filterButtonTarget.setAttribute(
       "aria-label",
@@ -513,48 +636,129 @@ export default class extends Controller {
   }
 
   setLoading() {
+    this.previewReady = false;
+    this.selectAllTarget.disabled = true;
+    this.deselectAllTarget.disabled = true;
+    this.resourceSelectionTargets.forEach((input) => {
+      input.disabled = true;
+    });
     this.statusTarget.textContent = "Updating…";
     this.cardsTarget.setAttribute("aria-busy", "true");
     this.generateTarget.disabled = true;
   }
 
   render(categories) {
+    this.previewCategories = categories;
+    this.previewReady = true;
+    this.renderCards();
+  }
+
+  matchingResources() {
+    return new Map(
+      this.previewCategories.flatMap(({ resources }) =>
+        resources.map((resource) => [String(resource.id), resource]),
+      ),
+    );
+  }
+
+  toggleResource({ target }) {
+    if (!this.previewReady) return;
+    this.setResourceSelected(target.value, target.checked);
+    this.updateResourceSelection();
+  }
+
+  // Bulk actions affect only matching results, preserving choices outside the
+  // current search and category filters. A shared resource is selected once.
+  selectResources({ params: { selected } }) {
+    if (!this.previewReady) return;
+    for (const id of this.matchingResources().keys()) {
+      this.setResourceSelected(id, selected);
+    }
+    this.updateResourceSelection();
+  }
+
+  setResourceSelected(id, selected) {
+    if (selected) this.excludedServiceIds.delete(id);
+    else this.excludedServiceIds.add(id);
+  }
+
+  selectedServiceIds() {
+    const ids = this.guidedValue
+      ? this.resourceIds
+      : this.matchingResources().keys();
+    return [...ids].filter((id) => !this.excludedServiceIds.has(id));
+  }
+
+  updateResourceSelection() {
+    if (this.generating) {
+      this.revision += 1;
+      this.generating = false;
+      this.generateLabelTarget.textContent = "Generate printout";
+    }
+    this.discardPrintout();
+    this.updateSelectionControls();
+  }
+
+  updateSelectionControls() {
+    const included = this.selectedServiceIds().length;
+    // Update in place so keyboard focus stays on the checkbox the person changed.
+    this.resourceSelectionTargets.forEach((input) => {
+      input.checked = !this.excludedServiceIds.has(input.value);
+      input.disabled = !this.previewReady;
+    });
+    this.countTarget.textContent = `${included} ${included === 1 ? "resource" : "resources"} included`;
+    if (this.hasSelectAllTarget) {
+      this.selectAllTarget.disabled =
+        !this.previewReady || included === this.matchingResources().size;
+      this.deselectAllTarget.disabled = !this.previewReady || included === 0;
+    }
+    this.hasResults = included > 0;
+    this.generateTarget.disabled =
+      !this.previewReady || !this.hasResults || this.generating;
+  }
+
+  renderCards() {
     const fragment = document.createDocumentFragment();
-    const ids = new Set();
-    let total = 0;
-    categories.forEach((category) => {
-      if (category.resources.length === 0) return;
+    this.previewCategories.forEach((category) => {
+      const resources = category.resources;
+      if (resources.length === 0) return;
       const section = document.createElement("section");
-      section.className = "mt-4 first:mt-0 sm:mt-7";
+      section.className = "mt-7 first:mt-0 sm:mt-9";
       const heading = document.createElement("h3");
       heading.className =
-        "mb-1.5 text-sm font-semibold text-sage-700 sm:mb-3 sm:text-lg sm:text-stone-900";
+        "mb-2 text-sm font-semibold text-stone-900 sm:mb-3 sm:text-lg";
       heading.textContent = category.name;
+      if (category.colour) {
+        section.className += " flyer-category-group";
+        this.applyCategoryColour(section, heading, category.colour);
+      }
       const count = document.createElement("span");
       count.className =
         "ml-2 text-xs font-normal text-stone-600 sm:ml-2.5 sm:text-sm";
-      count.textContent = `${category.resources.length} ${category.resources.length === 1 ? "card" : "cards"}`;
+      count.textContent = `${resources.length} ${resources.length === 1 ? "card" : "cards"}`;
       heading.append(count);
       section.append(heading);
       const grid = document.createElement("div");
       grid.className =
         "grid grid-cols-1 items-start gap-2.5 sm:gap-[18px] lg:grid-cols-2";
-      category.resources.forEach((resource) => {
-        ids.add(resource.id);
-        total += 1;
+      resources.forEach((resource) => {
         grid.append(this.card(resource));
       });
       section.append(grid);
       fragment.append(section);
     });
-    if (total === 0) {
+    if (this.matchingResources().size === 0) {
       fragment.replaceChildren();
       const empty = document.createElement("div");
       empty.className =
         "rounded-[10px] border border-dashed border-stone-300 px-5 py-12 text-center text-stone-600";
-      if (this.searchTarget.value.trim()) {
+      const organizationCount = this.selectedOrganizations().length;
+      if (this.hasOrganizationTarget && organizationCount === 0) {
+        empty.textContent =
+          "Select at least one organization to see resources.";
+      } else if (this.searchTarget.value.trim()) {
         empty.textContent = "No resources match your search.";
-      } else if (this.selectedOrganizations().length) {
+      } else if (organizationCount < this.organizationTargets.length) {
         empty.textContent = "No resources match the selected organizations.";
       } else if (this.selectedCategories().length) {
         empty.textContent = "No resources match the selected categories.";
@@ -564,27 +768,57 @@ export default class extends Controller {
       fragment.append(empty);
     }
     this.cardsTarget.replaceChildren(fragment);
-    this.countTarget.textContent = `${ids.size} ${ids.size === 1 ? "resource" : "resources"} included`;
-    this.hasResults = total > 0;
+    this.updateSelectionControls();
     this.statusTarget.textContent = "";
     this.cardsTarget.setAttribute("aria-busy", "false");
-    this.generateTarget.disabled = !this.hasResults || this.generating;
   }
 
   card(resource) {
     const article = document.createElement("article");
     article.className =
-      "min-w-0 overflow-hidden rounded-[10px] border border-stone-200 bg-stone-50 text-stone-800 sm:border-stone-300 sm:bg-white lg:last:odd:col-span-2";
+      "min-w-0 overflow-hidden rounded-[10px] border border-stone-200 bg-stone-50 text-stone-800 has-[input:not(:checked)]:bg-stone-50/60 has-[input:not(:checked)]:text-stone-600 sm:border-stone-300 sm:bg-white sm:has-[input:not(:checked)]:bg-white/60 lg:last:odd:col-span-2";
+    const header = document.createElement("header");
+    header.className =
+      "flex items-start gap-2 px-3 py-1 sm:border-b sm:border-stone-200 sm:bg-stone-100 sm:px-4 sm:has-[input:not(:checked)]:bg-stone-100/60";
     const title = document.createElement("h4");
     title.className =
-      "px-3 pt-2.5 text-sm font-semibold [overflow-wrap:anywhere] sm:border-b sm:border-stone-200 sm:bg-stone-100 sm:px-4 sm:py-[13px] sm:text-base";
+      "min-w-0 flex-1 py-2.5 text-sm font-semibold [overflow-wrap:anywhere] sm:text-base";
     title.textContent = resource.title;
-    const details = document.createElement("dl");
-    details.className =
-      "grid gap-1 px-3 pt-1.5 pb-3 text-[0.8125rem] sm:gap-[9px] sm:px-4 sm:pt-[14px] sm:pb-4 sm:text-base";
-    resource.fields.forEach((field) => {
+    const selection = document.createElement("label");
+    selection.className =
+      "flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-sage-50";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.value = String(resource.id);
+    checkbox.checked = !this.excludedServiceIds.has(checkbox.value);
+    checkbox.className =
+      "size-4 cursor-pointer accent-sage-600 focus-visible:outline-sage-600";
+    checkbox.setAttribute(
+      "aria-label",
+      `Include ${resource.title} in printout`,
+    );
+    checkbox.dataset.flyerBuilderTarget = "resourceSelection";
+    checkbox.dataset.action = "change->flyer-builder#toggleResource";
+    const selectionLabel = document.createElement("span");
+    selectionLabel.className = "sr-only";
+    selectionLabel.textContent = `Include ${resource.title} in printout`;
+    selection.append(checkbox, selectionLabel);
+    header.append(title, selection);
+    article.append(header);
+    if (resource.fields.length) {
+      article.append(this.fieldList(resource.fields));
+    }
+    return article;
+  }
+
+  fieldList(fields) {
+    const list = document.createElement("dl");
+    list.className = "grid gap-1 px-3 py-2 text-sm sm:px-4";
+    fields.forEach((field) => {
       const row = document.createElement("div");
       row.className = "[overflow-wrap:anywhere]";
+      row.setAttribute("data-detail-label", field.label);
+      row.hidden = this.hiddenDetailLabels?.has(field.label) ?? false;
       const label = document.createElement("dt");
       label.className = "inline font-semibold";
       label.textContent = `${field.label}: `;
@@ -592,10 +826,9 @@ export default class extends Controller {
       value.className = "m-0 inline whitespace-pre-line";
       value.textContent = field.value;
       row.append(label, value);
-      details.append(row);
+      list.append(row);
     });
-    article.append(title, details);
-    return article;
+    return list;
   }
 
   async generate(event) {
@@ -609,6 +842,12 @@ export default class extends Controller {
     this.generateLabelTarget.textContent = "Preparing printout…";
     this.printRequest = new AbortController();
     const { signal } = this.printRequest;
+    const body = new FormData(this.formTarget);
+    if (!this.guidedValue) {
+      this.selectedServiceIds().forEach((id) =>
+        body.append("flyer[service_ids][]", id),
+      );
+    }
     // Open from the click, before the asynchronous PDF request can lose user activation.
     const tab = window.open("about:blank", "_blank");
     this.pendingPrintoutTab = tab;
@@ -626,7 +865,7 @@ export default class extends Controller {
             document.querySelector('meta[name="csrf-token"]')?.content || "",
         },
         credentials: "same-origin",
-        body: new FormData(this.formTarget),
+        body,
         signal,
       });
       if (
@@ -660,14 +899,14 @@ export default class extends Controller {
         this.pdfLinkTarget.focus();
       }
     } catch (error) {
-      if (error.name === "AbortError" || revision !== this.revision) return;
+      if (signal.aborted || revision !== this.revision) return;
       this.printErrorTarget.textContent = error.message;
       this.printErrorTarget.hidden = false;
     } finally {
       if (this.pendingPrintoutTab === tab) this.closePreparingTab();
-      if (revision === this.revision) {
+      if (revision === this.revision && signal === this.printRequest?.signal) {
         this.generating = false;
-        this.generateTarget.disabled = !this.hasResults;
+        this.updateSelectionControls();
         this.generateLabelTarget.textContent = "Generate printout";
       }
     }
