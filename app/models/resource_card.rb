@@ -3,8 +3,6 @@
 # filled blanks from the service's own details, but the card adds nothing of
 # its own.
 class ResourceCard
-  SUMMARY_LABELS = ["Address", "City", "Phone", "Email", "Website"].freeze
-
   # Assumes about 5 km/h, a common estimate for walking. Many people using these
   # guides may be slower, which is why the printout calls this an estimate.
   WALKING_MINUTES_PER_KM = 12
@@ -60,10 +58,6 @@ class ResourceCard
     {id: service.id, title: title, fields: fields}
   end
 
-  def summary_fields
-    fields.select { |field| SUMMARY_LABELS.include?(field[:label]) }
-  end
-
   def distance_km
     point = service.coordinates if @origin&.located?
     @origin.point.distance_km_to(point) if point
@@ -106,7 +100,9 @@ class ResourceCard
   end
 
   def details
-    @details ||= service.details_by_header
+    @details ||= service.additional_details.each_with_object({}) do |(key, value), found|
+      found[ContentPipeline::Parsers::Csv.header_key(key.to_s)] ||= value
+    end
   end
 
   # The resource form saves the range as numbers. An import keeps whatever its

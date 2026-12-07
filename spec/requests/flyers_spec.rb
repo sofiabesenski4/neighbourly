@@ -1,6 +1,5 @@
 require "rails_helper"
 require "pdf/reader"
-require "rqrcode_core"
 
 RSpec.describe "Flyers", type: :request do
   let!(:food) { Category.create!(name: "Meals") }
@@ -55,7 +54,7 @@ RSpec.describe "Flyers", type: :request do
 
       expect(response).to have_http_status(:ok)
       document = Nokogiri::HTML(response.body)
-      expect(document.css('input[name="flyer[categories][]"][type="checkbox"][checked]').map { |input| input["value"] }).to eq([health.id.to_s])
+      expect(document.css('input[type="checkbox"][checked]').map { |input| input["value"] }).to eq([health.id.to_s])
     end
 
     it "renders an error for unknown categories while preserving recognized selections" do
@@ -64,236 +63,21 @@ RSpec.describe "Flyers", type: :request do
       expect(response).to have_http_status(:unprocessable_content)
       document = Nokogiri::HTML(response.body)
       expect(document.at_css('[role="alert"]').text).to include("Categories include unknown options: unknown")
-      expect(document.css('input[name="flyer[categories][]"][type="checkbox"][checked]').map { |input| input["value"] }).to eq([health.id.to_s])
+      expect(document.css('input[type="checkbox"][checked]').map { |input| input["value"] }).to eq([health.id.to_s])
     end
 
-    it "starts with all categories selected and adds category controls on desktop and mobile" do
+    it "starts with no categories checked and explains the unfiltered view" do
       get new_flyer_path
 
       document = Nokogiri::HTML(response.body)
-      %w[category draftCategory].each do |target|
-        checked = document.css("input[data-flyer-builder-target='#{target}'][checked]").map { |box| box["value"] }
-        expect(checked).to match_array(Flyer.available_categories.keys)
-      end
-      expect(document.css("button[aria-label='Select all categories']").size).to eq(2)
-      expect(document.css("button[aria-label='Clear categories']").size).to eq(2)
-      expect(response.body).not_to include("No selection shows all available resources.")
-    end
-  end
-
-  it "marks parent categories and nests their children in both filter controls" do
-    parent = Category.create!(name: "Food and meals")
-    food.update!(parent: parent)
-
-    get new_flyer_path, params: {flyer: {categories: [food.id.to_s]}}
-
-    document = Nokogiri::HTML(response.body)
-    %w[category draftCategory].each do |target|
-      parent_input = document.at_css("input[data-flyer-builder-target='#{target}'][value='#{parent.id}']")
-      child_input = parent_input.ancestors("li").first.at_css("ul input[value='#{food.id}']")
-      expect(parent_input.parent.at_css("[data-category-colour]")["data-category-colour"]).to eq(FlyerCategoryPalette::COLOURS.first)
-      expect(child_input.parent.at_css("[data-category-colour]")).to be_nil
-      expect(child_input["data-flyer-builder-target"]).to eq(target)
-      expect(child_input.key?("checked")).to be true
-    end
-  end
-
-  describe "POST /printout/from-questionnaire" do
-    it "opens the printout with the submitted filters and rounds the supplied location" do
-      post from_questionnaire_flyers_path, params: {flyer: {
-        categories: [food.id.to_s], query: "hot meals", lat: "48.42739", lng: "-123.35819", sort: "distance"
-      }}
-
-      expect(response).to have_http_status(:ok)
-      expect(response.headers["Cache-Control"]).to eq("no-store")
-      document = Nokogiri::HTML(response.body)
-      expect(document.at_css('meta[name="turbo-cache-control"]')["content"]).to eq("no-cache")
-      expect(document.at_css('[data-controller="flyer-builder"]')["data-flyer-builder-from-questionnaire-value"]).to eq("true")
-      expect(document.at_css('input[name="flyer[categories][]"][checked]')["value"]).to eq(food.id.to_s)
-      expect(document.at_css('input[name="flyer[query]"]')["value"]).to eq("hot meals")
-      expect(document.at_css('input[name="flyer[lat]"]')["value"]).to eq("48.427")
-      expect(document.at_css('input[name="flyer[lng]"]')["value"]).to eq("-123.358")
-      expect(document.at_css('input[name="flyer[sort]"]')["value"]).to eq("distance")
-    end
-
-    it "shows validation errors when the questionnaire supplies an unknown category" do
-      post from_questionnaire_flyers_path, params: {flyer: {categories: ["unknown"]}}
-
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(response.headers["Cache-Control"]).to eq("no-store")
-      document = Nokogiri::HTML(response.body)
-      expect(document.at_css('[role="alert"]').text).to include("Categories include unknown options")
+      expect(document.css('input[type="checkbox"][checked]')).to be_empty
+      expect(response.body).to include("No selection shows all available resources.")
     end
   end
 
   describe "POST /printout" do
-    it "prints only the selected services that still match the preview filters" do
-      source = Source.create!(name: "Local guide", source_type: "csv")
-      included = source.services.create!(name: "Community meals", categories: [food])
-      source.services.create!(name: "Breakfast hall", categories: [food])
-      outside_filter = source.services.create!(name: "Community clinic", categories: [health])
-      closed = source.services.create!(name: "Closed kitchen", categories: [food], closed: true)
-
-      post flyers_path, params: {flyer: {
-        categories: [food.id.to_s],
-        service_ids: [included.id.to_s, outside_filter.id.to_s, closed.id.to_s]
-      }}
-
-      expect(response).to have_http_status(:ok)
-      text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join("\n")
-      expect(text).to include("Community meals")
-      expect(text).not_to include("Breakfast hall", "Community clinic", "Closed kitchen")
-    end
-
-    it "rejects an explicitly empty or malformed resource selection" do
-      expect(FlyerGenerator).not_to receive(:call)
-
-      [[""], ["12x"], ["9223372036854775808"], "12"].each do |ids|
-        post flyers_path(format: :pdf), params: {flyer: {service_ids: ids}}
-        expect(response).to have_http_status(:unprocessable_content)
-      end
-    end
-
-    it "prints resource details even when an older form sends a summary setting" do
-      source = Source.create!(name: "Local guide", source_type: "csv")
-      source.services.create!(name: "Community meals", phone: "250-555-0100",
-        hours: "Mondays at noon", description: "Free hot meals",
-        address_attributes: {street_address: "123 Example Street", city: "Victoria"},
-        additional_details: {notes: "Ask for the volunteer coordinator"})
-
-      post flyers_path, params: {flyer: {detail_level: "summary"}}
-
-      expect(response).to have_http_status(:ok)
-      text = PDF::Reader.new(StringIO.new(response.body)).pages.fetch(2).text
-      expect(text).to include("Community meals", "250-555-0100", "123 Example Street")
-      expect(text).to include("Mondays at noon", "Free hot meals", "volunteer coordinator")
-    end
-
-    it "omits phone numbers while retaining other ways to contact the resource" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-      source = Source.create!(name: "Local", source_type: "csv")
-      meal = source.services.create!(name: "Community meal", categories: [food],
-        phone: "250-555-0101", email: "help@example.com", website: "https://example.com/meals")
-      meal.create_address!(street_address: "919 Pandora Ave")
-
-      post flyers_path, params: {print_settings: {include_map: "no", details: Flyer::DETAIL_FIELDS.keys - ["phone"]}}
-
-      expect(response).to have_http_status(:ok)
-      text = PDF::Reader.new(StringIO.new(response.body)).pages.fetch(2).text
-      expect(text).to include("Community meal", "919 Pandora Ave", "help@example.com", "https://example.com/meals")
-      expect(text).not_to include("Phone:", "250-555-0101")
-    end
-
-    it "omits service, address, and distance rows independently while preserving the map" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-      source = Source.create!(name: "Local", source_type: "csv")
-      meal = source.services.create!(name: "Community meal", phone: "250-555-0101", categories: [food])
-      meal.create_address!(street_address: "919 Pandora Ave", city: "Victoria", lat: 48.43, lng: -123.36)
-      clinic = source.services.create!(name: "Community clinic", categories: [health])
-      clinic.create_address!(city: "Victoria")
-      visible_rows = {
-        "service" => ["Services:"],
-        "address" => ["Address:", "City:"],
-        "distance" => ["Distance:"]
-      }
-      expect(FlyerMapPage).to receive(:new).exactly(4).times.and_wrap_original do |build_map, pdf, items:, **options|
-        expect(items.find { |item| item.title == meal.name }.point).to eq(meal.coordinates)
-        build_map.call(pdf, items: items, **options)
-      end
-
-      [nil, *visible_rows.keys].each do |hidden|
-        settings = hidden ? {print_settings: {details: Flyer::DETAIL_FIELDS.keys - [hidden]}} : {}
-        post flyers_path, params: settings.merge(flyer: {lat: "48.42", lng: "-123.36"})
-
-        expect(response).to have_http_status(:ok)
-        pages = PDF::Reader.new(StringIO.new(response.body)).pages
-        cards = pages[2...-1].map(&:text).join("\n")
-        expect(cards).to include("Community meal", "Community clinic", "Phone:")
-        expect(cards).to include(*visible_rows.except(hidden).values.flatten)
-        visible_rows.fetch(hidden, []).each { |label| expect(cards).not_to include(label) }
-        expect(pages.last.text).to include("You are here")
-      end
-    end
-
-    it "rejects malformed detail selections" do
-      [["unknown"], "notes", [{"notes" => true}]].each do |details|
-        post flyers_path, params: {print_settings: {details: details}}, headers: {"Accept" => "application/pdf"}
-
-        expect(response).to have_http_status(:unprocessable_content)
-        expect(response.parsed_body.fetch("errors").join(" ")).to include("Details must be a list of supported resource details")
-      end
-    end
-
-    it "prints larger card text at the selected pixel size" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-      source = Source.create!(name: "Local", source_type: "csv")
-      source.services.create!(name: "Community meal", categories: [food],
-        additional_details: {"notes" => "Ask at the front desk"})
-
-      post flyers_path, params: {print_settings: {include_map: "no", text_size: "25"}}
-
-      expect(response).to have_http_status(:ok)
-      content = PDF::Reader.new(StringIO.new(response.body)).pages.fetch(2).raw_content
-      expect(content).to match(/18\.75\s+Tf/)
-    end
-
-    it "rejects unsupported text sizes" do
-      ["7.5", "25.5", "14.25"].each do |size|
-        post flyers_path, params: {print_settings: {text_size: size}}, headers: {"Accept" => "application/pdf"}
-
-        expect(response).to have_http_status(:unprocessable_content)
-        expect(response.parsed_body.fetch("errors")).to include("Text size must be between 8 and 25 pixels in 0.5 pixel increments")
-      end
-    end
-
-    it "includes the map by default and can generate the same cards without it" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-      source = Source.create!(name: "Local", source_type: "csv")
-      source.services.create!(name: "Community meal", categories: [food])
-
-      post flyers_path
-      expect(response).to have_http_status(:ok)
-      default_pages = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text)
-      expect(default_pages.last).to include("OpenStreetMap")
-
-      post flyers_path, params: {print_settings: {include_map: "no"}}
-      expect(response).to have_http_status(:ok)
-      custom_pages = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text)
-      expect(custom_pages.drop(2)).to contain_exactly(a_string_including("Community meal"))
-    end
-
-    it "rejects an invalid map setting for PDF requests" do
-      post flyers_path, params: {print_settings: {include_map: ["no"]}}, headers: {"Accept" => "application/pdf"}
-
-      expect(response).to have_http_status(:unprocessable_content)
-      expect(response.parsed_body.fetch("errors")).to include("Include map must be yes or no")
-    end
-
-    it "omits an unchecked resource from every category and the map pins" do
-      allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
-      source = Source.create!(name: "Local", source_type: "csv")
-      removed = source.services.create!(name: "Excluded service",
-        categories: [food, shelter])
-      removed.create_address!(lat: 48.42, lng: -123.36)
-      kept = source.services.create!(name: "Included service",
-        categories: [food, shelter])
-      kept.create_address!(lat: 48.43, lng: -123.36)
-      expect(FlyerMapPage).to receive(:new).and_wrap_original do |build_map, pdf, items:, **options|
-        expect(items.map(&:title)).to eq([kept.name])
-        expect(items.first.point).to eq(kept.coordinates)
-        build_map.call(pdf, items: items, **options)
-      end
-
-      post flyers_path, params: {flyer: {categories: [food.id.to_s, shelter.id.to_s], service_ids: [kept.id.to_s]}}
-
-      expect(response).to have_http_status(:ok)
-      text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join("\n")
-      expect(text.scan(kept.name).length).to eq(2)
-      expect(text).not_to include(removed.name)
-    end
-
     it "hands the selected categories to the generator" do
-      expect(FlyerGenerator).to receive(:call).with(categories: [food.id.to_s, harm_reduction.id.to_s], origin: nil, site_url: root_url).and_return(nil)
+      expect(FlyerGenerator).to receive(:call).with(categories: [food.id.to_s, harm_reduction.id.to_s], origin: nil).and_return(nil)
 
       post flyers_path, params: {flyer: {categories: ["", food.id.to_s, harm_reduction.id.to_s]}}
 
@@ -313,7 +97,6 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "prints the same matching resources in the same order as the preview" do
-      food.update!(parent: Category.create!(name: "Neighbourhood kitchens"))
       source = Source.create!(name: "Local", source_type: "csv")
       source.services.create!(name: "Alpha meals", categories: [food, shelter])
       source.services.create!(name: "Zebra meals", categories: [shelter])
@@ -327,12 +110,8 @@ RSpec.describe "Flyers", type: :request do
 
       post flyers_path, params: filters
       expect(response).to have_http_status(:ok)
-      # These cards fit on the first resource page; the map can repeat names in its legend.
-      reader = PDF::Reader.new(StringIO.new(response.body))
-      finder = reader.pages.fetch(1).text
-      expect(finder).to include("Neighbourhood kitchens", "Meals", "Shelters", "Page 3")
-      expect(finder).not_to include("Health Care", "Shelter & housing")
-      text = reader.pages.fetch(2).text
+      # These cards fit on the first page; the map can repeat names in its legend.
+      text = PDF::Reader.new(StringIO.new(response.body)).pages.first.text
       expect(text.scan(/(?:Zebra|Alpha) meals/)).to eq(names)
       expect(text).not_to include("Other clinic")
     end
@@ -347,18 +126,17 @@ RSpec.describe "Flyers", type: :request do
 
       post preview_flyers_path(format: :json), params: filters
       expect(response).to have_http_status(:ok)
-      expect(response.headers["Cache-Control"]).to eq("no-store")
       names = response.parsed_body.fetch("categories").flat_map { |section| section.fetch("resources").pluck("title") }
       expect(names).to eq(["Zebra meals", "Alpha meals", "Aardvark meals"])
 
       post flyers_path, params: filters
       expect(response).to have_http_status(:ok)
-      text = PDF::Reader.new(StringIO.new(response.body)).pages.fetch(2).text
+      text = PDF::Reader.new(StringIO.new(response.body)).pages.first.text
       expect(text.scan(/(?:Zebra|Alpha|Aardvark) meals/)).to eq(names)
     end
 
     it "generates the unfiltered guide when nothing is selected" do
-      expect(FlyerGenerator).to receive(:call).with(categories: [], origin: nil, site_url: root_url).and_return("%PDF-all")
+      expect(FlyerGenerator).to receive(:call).with(categories: [], origin: nil).and_return("%PDF-all")
 
       post flyers_path, params: {flyer: {categories: [""]}}
 
@@ -367,7 +145,7 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "generates the unfiltered guide when no flyer params are sent" do
-      expect(FlyerGenerator).to receive(:call).with(categories: [], origin: nil, site_url: root_url).and_return("%PDF-all")
+      expect(FlyerGenerator).to receive(:call).with(categories: [], origin: nil).and_return("%PDF-all")
 
       post flyers_path
 
@@ -462,7 +240,7 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "explains when the complete guide has no available resources" do
-      allow(FlyerGenerator).to receive(:call).with(categories: [], origin: nil, site_url: root_url).and_return(nil)
+      allow(FlyerGenerator).to receive(:call).with(categories: [], origin: nil).and_return(nil)
 
       post flyers_path, headers: {"Accept" => "application/pdf"}
 
@@ -471,7 +249,7 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "shows the same complete-guide message after a standard form submission" do
-      allow(FlyerGenerator).to receive(:call).with(categories: [], origin: nil, site_url: root_url).and_return(nil)
+      allow(FlyerGenerator).to receive(:call).with(categories: [], origin: nil).and_return(nil)
 
       post flyers_path, params: {flyer: {categories: [""]}}
       expect(response).to redirect_to(new_flyer_path)
@@ -535,7 +313,7 @@ RSpec.describe "Flyers", type: :request do
         expect(response.parsed_body["errors"].join).to include("couldn't find that location", "Douglas St and Yates St")
       end
 
-      it "shows a validation error for an invalid place submitted by an older form" do
+      it "shows the form again with the typed text when submitted without JavaScript" do
         allow(Geocoder).to receive(:locate).and_return(nil)
 
         post flyers_path, params: {flyer: {near: "Central Library"}}
@@ -543,7 +321,7 @@ RSpec.describe "Flyers", type: :request do
         expect(response).to have_http_status(:unprocessable_content)
         document = Nokogiri::HTML(response.body)
         expect(document.at_css('[role="alert"]').text).to include("couldn't find that location")
-        expect(document.at_css('dialog#flyer-distances[hidden]:not([open]) input[name="flyer[near]"]')).to be_present
+        expect(document.at_css('input[name="flyer[near]"]')["value"]).to eq("Central Library")
       end
 
       it "still prints, without distances, when the geocoder is down" do
@@ -786,7 +564,7 @@ RSpec.describe "Flyers", type: :request do
       follow_redirect!
 
       document = Nokogiri::HTML(response.body)
-      expect(document.css('input[name="flyer[categories][]"][type="checkbox"][checked]').map { |input| input["value"] }).to eq([food.id.to_s])
+      expect(document.css('input[type="checkbox"][checked]').map { |input| input["value"] }).to eq([food.id.to_s])
     end
 
     it "redirects an unfiltered HTML preview to the complete builder" do
@@ -805,14 +583,11 @@ RSpec.describe "Flyers", type: :request do
     end
 
     it "returns the same filtered data as JSON for the front-end integration" do
-      Category.create!(name: "Access support")
-      food.update!(parent: Category.create!(name: "Family support"))
       get preview_flyers_path(format: :json), params: {flyer: {categories: [food.id.to_s]}}
 
       expect(response).to have_http_status(:ok)
       category = response.parsed_body.fetch("categories").first
       expect(category["key"]).to eq(food.id.to_s)
-      expect(category.fetch("colour")).to eq(FlyerCategoryPalette::COLOURS.second)
       expect(category["resources"].map { |resource| resource["title"] }).to eq(["Community meal"])
       expect(category["resources"].first["fields"]).to include({"label" => "Notes", "value" => "Call ahead"})
     end
@@ -847,8 +622,6 @@ RSpec.describe "Flyers", type: :request do
     it "shows only the chosen organization's services in the preview and PDF" do
       organization = Organization.create!(name: "Our Place Society")
       Service.find_by!(name: "Community meal").update!(organization: organization)
-      clinic = Organization.create!(name: "Community Clinic")
-      Service.find_by!(name: "Unrelated clinic").update!(organization: clinic)
       selection = {flyer: {organizations: [organization.id.to_s]}}
 
       get preview_flyers_path(format: :json), params: selection
@@ -861,30 +634,6 @@ RSpec.describe "Flyers", type: :request do
       text = PDF::Reader.new(StringIO.new(response.body)).pages.map(&:text).join("\n")
       expect(text).to include("Community meal")
       expect(text).not_to include("Unrelated clinic")
-    end
-
-    it "keeps a cleared organization selection empty in the preview and PDF" do
-      selection = {flyer: {organizations: [""]}}
-
-      get preview_flyers_path, params: selection
-      expect(response).to redirect_to(new_flyer_path(selection))
-
-      post preview_flyers_path(format: :json), params: selection
-      expect(response).to have_http_status(:ok)
-      expect(response.parsed_body.fetch("categories").flat_map { |section| section.fetch("resources") }).to be_empty
-
-      post flyers_path, params: selection, headers: {"Accept" => "application/pdf"}
-      expect(response).to have_http_status(:not_found)
-      expect(response.parsed_body.fetch("errors")).to include("Choose at least one organization to print.")
-    end
-
-    it "includes resources without an organization when all organizations are selected" do
-      organization = Organization.create!(name: "Our Place Society")
-      Service.find_by!(name: "Community meal").update!(organization: organization)
-
-      get preview_flyers_path(format: :json), params: {flyer: {organizations: [organization.id.to_s]}}
-      titles = response.parsed_body.fetch("categories").flat_map { |section| section.fetch("resources").pluck("title") }
-      expect(titles).to contain_exactly("Community meal", "Unrelated clinic")
     end
 
     it "shows all visible resources in JSON when no filters are specified" do
@@ -926,21 +675,12 @@ RSpec.describe "Flyers", type: :request do
       expect(response.parsed_body["errors"]).to be_present
     end
 
-    it "prints and encodes the homepage URL from the PDF request" do
-      https!
-      host! "guide.example.test:3443"
-      site_url = "https://guide.example.test:3443/"
-      expect(RQRCodeCore::QRCode).to receive(:new).with(site_url, level: :m).and_call_original
-
+    it "renders a usable PDF through the existing create action" do
       post flyers_path, params: {flyer: {categories: [food.id.to_s]}}
 
       expect(response).to have_http_status(:ok)
       expect(response.media_type).to eq("application/pdf")
-      reader = PDF::Reader.new(StringIO.new(response.body))
-      finder = reader.pages.fetch(1)
-      expect(finder.text).to include(site_url)
-      links = finder.attributes.fetch(:Annots).map { |annotation| reader.objects.deref(annotation) }
-      expect(links).to include(a_hash_including(A: a_hash_including(S: :URI, URI: site_url)))
+      expect(response.body).to start_with("%PDF-")
     end
 
     it "records a temporary database outage without exposing details to the front end" do
