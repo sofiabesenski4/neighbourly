@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_000100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -57,6 +57,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
     t.string "postal_code"
     t.string "country"
     t.index ["addressable_type", "addressable_id"], name: "index_addresses_on_addressable", unique: true
+    t.check_constraint "lat >= '-90'::integer::double precision AND lat <= 90::double precision", name: "addresses_lat_on_earth"
+    t.check_constraint "lng >= '-180'::integer::double precision AND lng <= 180::double precision", name: "addresses_lng_on_earth"
   end
 
   create_table "categories", force: :cascade do |t|
