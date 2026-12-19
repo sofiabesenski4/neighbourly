@@ -35,6 +35,35 @@ RSpec.describe Address, type: :model do
     expect(Address.new(lat: "north").lat).to be_nil
   end
 
+  # "1e400" reads as infinity, which breaks distances on the printout.
+  it "treats coordinates that can't be on Earth as unknown" do
+    address = Address.new(lat: "1e400", lng: "-1e400")
+    expect([address.lat, address.lng]).to eq([nil, nil])
+
+    address = Address.new(lat: 90.5, lng: -180.5)
+    expect([address.lat, address.lng]).to eq([nil, nil])
+
+    address = Address.new(lat: Float::NAN, lng: "Infinity")
+    expect([address.lat, address.lng]).to eq([nil, nil])
+
+    address = Address.new(lat: "-90", lng: "180")
+    expect([address.lat, address.lng]).to eq([-90.0, 180.0])
+  end
+
+  # Each statement gets its own example, because a refused one ends the test's
+  # transaction.
+  it "refuses to store a latitude that skips the setter" do
+    address = resource(street_address: "919 Pandora Ave", lat: 48.42, lng: -123.35).address
+
+    expect { address.update_columns(lat: 91) }.to raise_error(ActiveRecord::CheckViolation)
+  end
+
+  it "refuses to store a longitude that skips the setter" do
+    address = resource(street_address: "919 Pandora Ave", lat: 48.42, lng: -123.35).address
+
+    expect { address.update_columns(lng: Float::INFINITY) }.to raise_error(ActiveRecord::CheckViolation)
+  end
+
   # The form and imports set the address on every save. Without this, fixing a
   # typo in a resource's phone number would erase its coordinates.
   it "keeps coordinates when other details change" do

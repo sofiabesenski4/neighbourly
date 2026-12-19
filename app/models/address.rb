@@ -31,13 +31,16 @@ class Address < ApplicationRecord
 
   # Sources can supply anything as coordinates. A value that isn't a number is
   # stored as unknown, rather than as 0, which would put the resource in the
-  # ocean off Africa.
+  # ocean off Africa. So is one that can't be on Earth, like "1e400", which
+  # reads as infinity and breaks distances on the printout.
   def lat=(value)
-    super(Float(value, exception: false))
+    latitude = Float(value, exception: false)
+    super((latitude&.finite? && latitude.between?(-90, 90)) ? latitude : nil)
   end
 
   def lng=(value)
-    super(Float(value, exception: false))
+    longitude = Float(value, exception: false)
+    super((longitude&.finite? && longitude.between?(-180, 180)) ? longitude : nil)
   end
 
   # A GeoPoint, or nil when the location isn't known yet or the geocoder found
