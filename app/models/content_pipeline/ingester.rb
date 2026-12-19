@@ -42,6 +42,7 @@ module ContentPipeline
           waiting << service if service
           Rails.logger.info "[ContentPipeline] Embedded chunk #{index + 1}/#{chunks.size}"
         end
+        withdraw_dropped_page_chunks(chunks)
       ensure
         # Rows saved before a later row fails are kept, so their services are
         # filled in and confirmed too.
@@ -84,6 +85,18 @@ module ContentPipeline
         # off. The rest of the upload is still signed off and filled in.
         next
       end
+    end
+
+    # Chunks a web page no longer has are taken out of search, so chat stops
+    # citing what the page used to say. They are kept for the reports and
+    # chat citations made from them. One the page has again goes back in
+    # once its text differs from what was taken out.
+    # A page that came back empty is left in search, as it is more likely
+    # broken than emptied.
+    def withdraw_dropped_page_chunks(chunks)
+      return unless @source.source_type == "html" && chunks.any?
+
+      @source.documents.where.not(external_id: chunks.pluck(:external_id)).update_all(embedding: nil)
     end
 
     # Each service this run left waiting for AI gets its own job, so one slow

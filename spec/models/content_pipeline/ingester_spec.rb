@@ -129,6 +129,47 @@ RSpec.describe ContentPipeline::Ingester do
 
         expect { ingester.ingest(html) }.not_to change(Service, :count)
       end
+
+      describe "when the page gets shorter" do
+        def page(*paragraphs)
+          "<html><head><title>Page</title></head><body>#{paragraphs.map { |text| "<p>#{text}</p>" }.join}</body></html>"
+        end
+
+        def schedule(meal, days) = days.map { |day| "#{meal} served on #{day}. " * 40 }
+
+        let(:long_page) { page(*schedule("Meals", %w[Monday Tuesday Wednesday Thursday])) }
+        let(:short_page) { page("Meals served on weekdays.") }
+
+        before { ingester.ingest(long_page) }
+
+        it "keeps the chunks the page no longer has, for their reports and citations, but takes them out of search" do
+          expect(Document.count).to be > 1
+
+          expect { ingester.ingest(short_page) }.not_to change(Document, :count)
+
+          expect(Document.with_embeddings.map(&:content)).to eq(["Meals served on weekdays."])
+        end
+
+        it "puts a chunk back in search when the page grows again" do
+          ingester.ingest(short_page)
+
+          ingester.ingest(page(*schedule("Dinners", %w[Monday Tuesday Wednesday Thursday Friday])))
+
+          expect(Document.with_embeddings.count).to eq(Document.count)
+        end
+
+        it "leaves the page in search when it comes back empty" do
+          expect { ingester.ingest(page("")) }.not_to change(Document.with_embeddings, :count)
+        end
+
+        it "leaves the page in search when the shorter page fails to go in" do
+          allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
+
+          expect { ingester.ingest(short_page) }.to raise_error(ActiveRecord::RecordNotSaved)
+
+          expect(Document.with_embeddings.count).to eq(Document.count)
+        end
+      end
     end
 
     context "with a CSV source" do
