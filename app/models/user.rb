@@ -5,7 +5,7 @@ class User < ApplicationRecord
     :recoverable, :rememberable, :validatable
 
   has_many :chats, dependent: :destroy
-  has_many :reports, dependent: :destroy
+  has_many :reports, dependent: :nullify
   # A member keeps their organization's details and services up to date.
   # Admins choose who is a member of what.
   belongs_to :organization, optional: true

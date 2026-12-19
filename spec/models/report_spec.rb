@@ -64,10 +64,18 @@ RSpec.describe Report, type: :model do
       expect { document.destroy! }.to change(Report, :count).by(-1)
     end
 
-    it "is destroyed when its user is destroyed" do
+    it "stays in the moderation queue, without a reporter, when its user is destroyed" do
       report = build_report
       report.save!
-      expect { user.destroy! }.to change(Report, :count).by(-1)
+      expect { user.destroy! }.not_to change(Report, :count)
+      expect(report.reload.user).to be_nil
+    end
+
+    it "loses its reporter when the user row is deleted outside Rails" do
+      report = build_report
+      report.save!
+      user.delete
+      expect(report.reload.user_id).to be_nil
     end
   end
 
