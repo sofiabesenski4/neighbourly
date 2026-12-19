@@ -54,8 +54,12 @@ class Geocoder
     end
     raise Unavailable, "HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
 
-    point_from(JSON.parse(response.body).fetch("features", []).first)
-  rescue SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError, JSON::ParserError => error
+    reply = JSON.parse(response.body)
+    features = reply["features"] if reply.is_a?(Hash)
+    raise Unavailable, "reply is not a feature collection" unless features.is_a?(Array)
+
+    point_from(features.first)
+  rescue SocketError, SystemCallError, Timeout::Error, OpenSSL::SSL::SSLError, IOError, Net::HTTPBadResponse, JSON::ParserError => error
     # Network failures, timeouts and garbled replies all mean the same thing to
     # a caller, so they're reported as one error.
     raise Unavailable, error.message
@@ -65,16 +69,20 @@ class Geocoder
   #   {"geometry": {"coordinates": [-123.35, 48.42]},
   #    "properties": {"score": 100, "matchPrecision": "CIVIC_NUMBER"}}
   def self.point_from(feature)
-    return if feature.nil?
+    return unless feature.is_a?(Hash) && feature["properties"].is_a?(Hash)
 
-    properties = feature.fetch("properties")
-    return unless properties["score"].to_i >= MINIMUM_SCORE
+    properties = feature["properties"]
+    return unless properties["score"].is_a?(Numeric) && properties["score"] >= MINIMUM_SCORE
     return unless ACCEPTED_PRECISIONS.include?(properties["matchPrecision"])
 
     # GeoJSON lists longitude first, the reverse of how people usually say it.
     # Everything past this point uses named fields, so this is the only place
     # the order matters.
-    lng, lat = feature.dig("geometry", "coordinates")
+    return unless feature["geometry"].is_a?(Hash)
+
+    lng, lat = feature["geometry"]["coordinates"]
+    return unless lat.is_a?(Numeric) && lng.is_a?(Numeric)
+
     GeoPoint.new(lat: lat, lng: lng)
   end
   private_class_method :point_from
