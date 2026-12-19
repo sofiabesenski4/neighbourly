@@ -39,7 +39,7 @@ class ChatsController < ApplicationController
 
       return render_guest_start_error(prompt, message, :unprocessable_content)
     end
-    if @chat.guest? && !landing_question_request?
+    unless landing_question_request?
       question = LandingQuestion.new(prompt: prompt)
       unless question.valid?
         return render_guest_start_error(prompt, question.errors[:prompt].first, :unprocessable_content)
