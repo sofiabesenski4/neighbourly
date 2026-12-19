@@ -27,7 +27,8 @@ class Source < ApplicationRecord
   scope :csv_sources, -> { where(source_type: "csv") }
   # Sources the pipeline can re-fetch: a parsed type with an origin URL.
   # Form entries and URL-less uploads have nothing to fetch.
-  scope :fetchable, -> { where(source_type: %w[html csv]).where.not(url: [nil, ""]) }
+  # A source being deleted is left out.
+  scope :fetchable, -> { where(source_type: %w[html csv], deletion_requested_at: nil).where.not(url: [nil, ""]) }
 
   def html?
     source_type == "html"
@@ -39,6 +40,11 @@ class Source < ApplicationRecord
 
   def csv?
     source_type == "csv"
+  end
+
+  # DestroySourceJob deletes the source in the background.
+  def deleting?
+    deletion_requested_at.present?
   end
 
   # Only CSV rows are enriched, so the choice means nothing for other types.

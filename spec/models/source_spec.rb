@@ -97,6 +97,12 @@ RSpec.describe Source, type: :model do
 
       expect(Source.fetchable.pluck(:name)).to contain_exactly("HTML Source", "Linked CSV")
     end
+
+    it ".fetchable leaves out sources being deleted" do
+      Source.create!(name: "Being Deleted", url: "https://example.com/gone", source_type: "html", deletion_requested_at: Time.current)
+
+      expect(Source.fetchable.pluck(:name)).not_to include("Being Deleted")
+    end
   end
 
   describe "#html?, #form?, and #csv?" do
