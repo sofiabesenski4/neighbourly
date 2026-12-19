@@ -336,16 +336,27 @@ RSpec.describe "Sources", type: :system do
     end
 
     describe "deleting a source" do
-      it "deletes the source and all its documents" do
+      it "deletes the source and all its documents in the background" do
         source = Source.create!(name: "To Delete", url: "https://example.com/delete", source_type: "html")
         source.documents.create!(content: "doc", external_id: "1")
 
         visit sources_path
         click_button "Delete"
 
-        expect(page).to have_content("Import 'To Delete' was deleted.")
+        expect(page).to have_content("Import 'To Delete' is being deleted.")
+        expect(DestroySourceJob).to have_been_enqueued.with(source)
+
+        perform_enqueued_jobs
         expect(Source.count).to eq(0)
         expect(Document.count).to eq(0)
+      end
+
+      it "does not start a second deletion while one is under way" do
+        source = Source.create!(name: "To Delete", url: "https://example.com/delete", source_type: "html", deletion_requested_at: Time.current)
+
+        page.driver.submit :delete, source_path(source), {}
+        expect(page).to have_content("Import 'To Delete' is already being deleted.")
+        expect(DestroySourceJob).not_to have_been_enqueued
       end
 
       it "keeps Form Entries, which holds the documents behind services added through the form" do

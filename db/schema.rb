@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_19_000100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_000200) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -477,6 +477,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_000100) do
     t.text "ingestion_error"
     t.binary "upload_content"
     t.boolean "enrich_documents", default: false, null: false
+    t.datetime "deletion_requested_at"
     t.index ["source_type"], name: "index_sources_on_one_form_entries", unique: true, where: "((source_type)::text = 'form'::text)"
   end
 
