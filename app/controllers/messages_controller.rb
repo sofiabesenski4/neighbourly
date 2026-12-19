@@ -20,7 +20,15 @@ class MessagesController < ApplicationController
     authorize @chat, :update?
     input = params[:message]
     content = input[:content] if input.is_a?(ActionController::Parameters)
-    if @chat.guest? && (!content.is_a?(String) || content.blank? || content.length > LandingQuestion::MAX_LENGTH)
+    # Browsers send a line break as two characters but count it as one.
+    content = content.gsub("\r\n", "\n") if content.is_a?(String)
+    if content.is_a?(String) && content.length > LandingQuestion::MAX_LENGTH
+      @selected_model = input[:model].presence unless @chat.guest?
+      @message = @chat.messages.build(content: content)
+      @message.errors.add(:base, "Keep your message to 2,000 characters or fewer.")
+      return render_message_form(:unprocessable_content)
+    end
+    if @chat.guest? && (!content.is_a?(String) || content.blank?)
       redirect_to conversation_path(@chat), alert: "Enter a message of up to 2,000 characters.", status: :see_other
       return
     end
@@ -50,16 +58,20 @@ class MessagesController < ApplicationController
   rescue ChatResponse::Busy => error
     @message = @chat.messages.build(content: content)
     @message.errors.add(:base, error.message)
-    respond_to do |format|
-      format.turbo_stream { render :create, status: :conflict }
-      format.html do
-        set_recent_chats
-        render "chats/show", status: :conflict
-      end
-    end
+    render_message_form(:conflict)
   end
 
   private
+
+  def render_message_form(status)
+    respond_to do |format|
+      format.turbo_stream { render :create, status: status }
+      format.html do
+        set_recent_chats
+        render "chats/show", status: status
+      end
+    end
+  end
 
   def set_chat
     @chat = find_chat(params[:chat_id])

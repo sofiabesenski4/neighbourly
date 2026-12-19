@@ -85,6 +85,30 @@ RSpec.describe "Chat model availability", type: :request do
     expect(ChatResponseJob).not_to have_received(:perform_later)
   end
 
+  context "when a prompt is too long" do
+    before do
+      allow(RubyLLM.config).to receive(:anthropic_api_key).and_return("configured-for-test")
+      allow(RubyLLM.config).to receive(:openai_api_key).and_return("configured-for-test")
+    end
+
+    # Otherwise the corrected prompt would go to a model nobody chose.
+    it "keeps the chosen model when starting a chat" do
+      post chats_path, params: {chat: {prompt: "a" * 2001, model: other_model.id}}
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(Nokogiri::HTML(response.body).at_css("#chat_model option[selected]")["value"]).to eq(other_model.id)
+    end
+
+    it "keeps the chosen model when replying" do
+      chat = user.chats.create!(model: default_model)
+
+      post chat_messages_path(chat), params: {message: {content: "a" * 2001, model: other_model.id}}
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(Nokogiri::HTML(response.body).at_css("#message_model option[selected]")["value"]).to eq(other_model.id)
+    end
+  end
+
   it "rejects an explicitly selected unavailable current model" do
     chat = user.chats.create!(model: default_model)
     allow(RubyLLM.config).to receive(:anthropic_api_key).and_return(nil)
