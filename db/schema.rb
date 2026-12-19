@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_21_004600) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_19_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "vector"
@@ -511,7 +511,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_21_004600) do
   add_foreign_key "messages", "chats"
   add_foreign_key "organizations", "sources", on_delete: :nullify
   add_foreign_key "reports", "documents"
-  add_foreign_key "reports", "users"
+  add_foreign_key "reports", "users", on_delete: :nullify
   add_foreign_key "service_documents", "documents", on_delete: :cascade
   add_foreign_key "service_documents", "services", on_delete: :cascade
   add_foreign_key "service_documents", "users", column: "confirmed_by_id", on_delete: :nullify
