@@ -8,6 +8,10 @@ class Message < ApplicationRecord
 
   attr_accessor :chat_response_run
 
+  # Every prompt is a paid model call, so what people write is capped the same
+  # as a landing page question. Answers can run as long as they need.
+  validates :content, length: {maximum: LandingQuestion::MAX_LENGTH}, if: -> { role == "user" }
+
   around_save :persist_for_current_response
 
   scope :visible_in_conversation, -> { where(role: CONVERSATION_ROLES).where.missing(:ruby_llm_tool_calls) }

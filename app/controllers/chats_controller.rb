@@ -39,7 +39,8 @@ class ChatsController < ApplicationController
 
       return render_guest_start_error(prompt, message, :unprocessable_content)
     end
-    if @chat.guest? && !landing_question_request?
+    unless landing_question_request?
+      @selected_model = nested_param(:chat, :model) if user_signed_in?
       question = LandingQuestion.new(prompt: prompt)
       unless question.valid?
         return render_guest_start_error(prompt, question.errors[:prompt].first, :unprocessable_content)
@@ -133,7 +134,8 @@ class ChatsController < ApplicationController
   def submitted_prompt
     input = params[:chat]
     prompt = input[:prompt] if input.is_a?(ActionController::Parameters)
-    prompt if prompt.is_a?(String)
+    # Browsers send a line break as two characters but count it as one.
+    prompt.gsub("\r\n", "\n") if prompt.is_a?(String)
   end
 
   def render_landing_error(message, status:)

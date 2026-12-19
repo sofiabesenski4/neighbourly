@@ -109,6 +109,27 @@ RSpec.describe "Chats", type: :request do
     end
   end
 
+  describe "POST /chats" do
+    before { sign_in owner }
+
+    it "keeps a prompt over 2,000 characters in the form with an error instead of starting a chat" do
+      long_prompt = "a" * 2001
+
+      expect { post chats_path, params: {chat: {prompt: long_prompt}} }.not_to change(Chat, :count)
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("Keep your question to 2,000 characters or fewer.")
+      expect(Nokogiri::HTML5(response.body).at_css("#new_chat textarea").text).to eq(long_prompt)
+    end
+
+    # Browsers count a line break as one character, but send it as two.
+    it "counts a line break as one character, as the browser did" do
+      post chats_path, params: {chat: {prompt: "a" * 1000 + "\r\n" + "a" * 999}}
+
+      expect(response.body).not_to include("Keep your question to 2,000 characters or fewer.")
+    end
+  end
+
   describe "DELETE /chats/:id" do
     context "as the owner" do
       before { sign_in owner }
