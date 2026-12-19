@@ -277,8 +277,11 @@ class Service < ApplicationRecord
   private
 
   # Its documents are kept as a record, but nothing they say can be found
-  # once the service is gone.
+  # once the service is gone. AI and the services form add a version under
+  # this lock, so waiting for it means a version saved meanwhile is withdrawn
+  # too, rather than left searchable with no service.
   def withdraw_documents_from_search
+    lock!
     Document.where(id: service_documents.select(:document_id)).update_all(embedding: nil)
   end
 
