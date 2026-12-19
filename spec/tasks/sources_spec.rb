@@ -16,12 +16,23 @@ RSpec.describe "sources rake tasks" do
   end
 
   describe "sources:ingest" do
+    before { Rake::Task["sources:ingest"].reenable }
+
     it "ingests a single source by ID" do
       source = Source.create!(name: "Test", url: "https://example.com/api", source_type: "csv")
 
       expect { Rake::Task["sources:ingest"].invoke(source.id) }
         .to change(Document, :count).by(1)
         .and output(/Ingested 1 documents from 'Test'/).to_stdout
+    end
+
+    it "leaves a source being deleted alone" do
+      source = Source.create!(name: "Test", url: "https://example.com/api", source_type: "csv", deletion_requested_at: Time.current)
+
+      expect { Rake::Task["sources:ingest"].invoke(source.id) }
+        .to raise_error(SystemExit)
+        .and output(/'Test' is being deleted/).to_stderr
+      expect(Document.count).to eq(0)
     end
   end
 

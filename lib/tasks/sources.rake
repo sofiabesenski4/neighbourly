@@ -2,6 +2,8 @@ namespace :sources do
   desc "Ingest a single source by ID"
   task :ingest, [:source_id] => :environment do |_t, args|
     source = Source.find(args[:source_id])
+    abort "'#{source.name}' is being deleted, so it wasn't ingested." if source.deleting?
+
     count = ContentPipeline::Ingester.new(source).call
     puts "Ingested #{count} documents from '#{source.name}'"
   end

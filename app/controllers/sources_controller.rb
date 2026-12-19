@@ -62,8 +62,23 @@ class SourcesController < ApplicationController
       return
     end
 
-    @source.destroy!
-    redirect_to sources_path, notice: "Import '#{@source.name}' was deleted.", status: :see_other
+    # A large import takes longer to delete than a request may run. The row is
+    # locked so two clicks can't both claim the deletion.
+    claimed = @source.with_lock do
+      next false if @source.deleting?
+
+      @source.update!(deletion_requested_at: Time.current)
+    end
+    unless claimed
+      redirect_to sources_path, notice: "Import '#{@source.name}' is already being deleted.", status: :see_other
+      return
+    end
+
+    if enqueue_deletion(@source)
+      redirect_to sources_path, notice: "Import '#{@source.name}' is being deleted.", status: :see_other
+    else
+      redirect_to @source, alert: "Import '#{@source.name}' could not be deleted. Try again.", status: :see_other
+    end
   end
 
   private
@@ -79,6 +94,19 @@ class SourcesController < ApplicationController
   rescue ActiveJob::EnqueueError, SolidQueue::Job::EnqueueError => e
     Rails.error.report(e, context: {source_id: source.id})
     source.update!(ingestion_status: :failed, ingestion_error: "Ingestion could not be queued: #{e.message}")
+    false
+  end
+
+  # A source whose deletion was never queued would stay marked forever, so the
+  # mark is lifted and the admin can try again.
+  def enqueue_deletion(source)
+    return true if DestroySourceJob.perform_later(source)
+
+    source.update!(deletion_requested_at: nil)
+    false
+  rescue ActiveJob::EnqueueError, SolidQueue::Job::EnqueueError => e
+    Rails.error.report(e, context: {source_id: source.id})
+    source.update!(deletion_requested_at: nil)
     false
   end
 
