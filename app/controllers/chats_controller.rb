@@ -48,7 +48,7 @@ class ChatsController < ApplicationController
 
     model_id = RubyLLM.config.default_model
     if user_signed_in? && !landing_question_request?
-      model_id = params.dig(:chat, :model).presence || model_id
+      model_id = nested_param(:chat, :model).presence || model_id
     end
     selected_model = ChatModelAvailability.new.find(model_id)
     unless selected_model

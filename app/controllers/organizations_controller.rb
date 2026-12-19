@@ -69,6 +69,6 @@ class OrganizationsController < ApplicationController
   end
 
   def organization_params
-    params.require(:organization).permit(:name, :description, :website, :email, :phone, address_attributes: [:id, :street_address, :city, :province, :postal_code, :country])
+    params.expect(organization: [:name, :description, :website, :email, :phone, address_attributes: [:id, :street_address, :city, :province, :postal_code, :country]])
   end
 end

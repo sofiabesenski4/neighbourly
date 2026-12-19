@@ -22,7 +22,7 @@ class SourcesController < ApplicationController
     @source = Source.new(source_params.except(:file))
 
     file = source_params[:file]
-    unless file.present?
+    unless file.respond_to?(:original_filename)
       @source.errors.add(:file, "must be provided")
       render :new, status: :unprocessable_entity and return
     end
@@ -83,7 +83,7 @@ class SourcesController < ApplicationController
   end
 
   def source_params
-    params.require(:source).permit(:name, :url, :source_type, :enrich_documents, :file)
+    params.expect(source: [:name, :url, :source_type, :enrich_documents, :file])
   end
 
   def valid_file_type?(file, source_type)

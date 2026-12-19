@@ -100,6 +100,6 @@ class ServicesController < ApplicationController
     fields = [:name, :description, :hours, :phone, :email, :website, :closed,
       category_ids: [], address_attributes: [:id, :street_address, :city, :province, :postal_code, :country]]
     fields.unshift(:organization_id) if current_user.admin?
-    params.require(:service).permit(*fields)
+    params.expect(service: fields)
   end
 end

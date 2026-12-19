@@ -6,7 +6,7 @@ class Users::SessionsController < Devise::SessionsController
   # IP alone: our users share connections at shelters and libraries, and one
   # person fumbling a password should not lock the room out of signing in.
   rate_limit to: 10, within: 20.minutes,
-    by: -> { params.dig(:user, :email).to_s.downcase },
+    by: -> { nested_param(:user, :email).to_s.downcase },
     with: -> { rate_limit_exceeded("Too many sign-in attempts for that account. Please wait a few minutes and try again.") },
     only: :create, name: "per-email"
   rate_limit to: 100, within: 1.hour,

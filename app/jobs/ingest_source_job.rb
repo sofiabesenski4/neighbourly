@@ -8,6 +8,14 @@ class IngestSourceJob < ApplicationJob
   # Solid Queue holds a second run until the first finishes.
   limits_concurrency to: 1, key: ->(source, *) { source }, duration: 1.hour
 
+  # A blip at the AI or embedding provider partway through a large upload
+  # would otherwise leave it failed with no way to start it again. Rows
+  # already saved are skipped on the next run, so trying again is cheap.
+  # A row that couldn't be embedded is not saved, which is the same blip.
+  retry_on RubyLLM::RateLimitError, RubyLLM::OverloadedError, RubyLLM::ServerError, RubyLLM::ServiceUnavailableError,
+    Faraday::TimeoutError, Faraday::ConnectionFailed, ActiveRecord::RecordNotSaved,
+    wait: :polynomially_longer, attempts: 5
+
   # The source was deleted before its upload was ingested.
   discard_on ActiveJob::DeserializationError
 
@@ -20,8 +28,9 @@ class IngestSourceJob < ApplicationJob
     source.update!(ingestion_status: :succeeded, upload_content: nil)
   rescue => e
     # Reload first: a document that failed to save is still in the in-memory
-    # association, and saving the source would validate it again.
-    source.reload.update!(ingestion_status: :failed, ingestion_error: failure_message(e))
+    # association, and saving the source would validate it again. The source
+    # may have been deleted mid-run, which leaves nothing to mark.
+    source.reload.update!(ingestion_status: :failed, ingestion_error: failure_message(e)) if Source.exists?(source.id)
     raise
   end
 
