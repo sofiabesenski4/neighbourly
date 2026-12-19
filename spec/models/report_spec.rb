@@ -34,6 +34,18 @@ RSpec.describe Report, type: :model do
       expect(build_report(status: "archived")).not_to be_valid
     end
 
+    it "allows details up to 2,000 characters" do
+      expect(build_report(details: "a" * 2000)).to be_valid
+      expect(build_report(details: "a" * 2001)).not_to be_valid
+    end
+
+    it "lets a report sent before the limit be dismissed" do
+      report = build_report.tap(&:save!)
+      report.update_column(:details, "a" * 2001)
+
+      expect(report.reload.update(status: "dismissed")).to be(true)
+    end
+
     it "defaults status to pending" do
       report = Report.new
       expect(report.status).to eq("pending")

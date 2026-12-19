@@ -7,6 +7,8 @@ class Report < ApplicationRecord
 
   validates :reason, presence: true, inclusion: {in: REASONS}
   validates :status, presence: true, inclusion: {in: STATUSES}
+  # Reports sent before the limit can still be dismissed.
+  validates :details, length: {maximum: 2000, message: "Keep your details to 2,000 characters or fewer."}, if: :details_changed?
 
   scope :pending, -> { where(status: "pending") }
   scope :most_recent, -> { order(created_at: :desc) }
