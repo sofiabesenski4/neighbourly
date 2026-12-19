@@ -112,4 +112,13 @@ RSpec.describe Geocoder do
       .to_return(status: 200, body: {features: [{geometry: [], properties: {score: 100, matchPrecision: "CIVIC_NUMBER"}}]}.to_json)
     expect(described_class.locate("919 Pandora Ave")).to be_nil
   end
+
+  # The addresses table refuses these, which would fail the lookup job.
+  it "returns nothing for a match that can't be on Earth" do
+    stub_geocoder(coordinates: [-123.35, 91])
+    expect(described_class.locate("919 Pandora Ave")).to be_nil
+
+    stub_geocoder(coordinates: [-181, 48.42])
+    expect(described_class.locate("919 Pandora Ave")).to be_nil
+  end
 end

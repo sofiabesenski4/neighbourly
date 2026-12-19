@@ -82,6 +82,7 @@ class Geocoder
 
     lng, lat = feature["geometry"]["coordinates"]
     return unless lat.is_a?(Numeric) && lng.is_a?(Numeric)
+    return unless lat.between?(-90, 90) && lng.between?(-180, 180)
 
     GeoPoint.new(lat: lat, lng: lng)
   end
