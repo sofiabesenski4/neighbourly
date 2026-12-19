@@ -58,6 +58,7 @@ module ContentPipeline
     def enrich!
       asked = facts(@service)
       result = describe(asked)
+      embedded = @service.embed_ahead { fill_in(result) }
 
       address_queued_by_save = false
       saved = @service.with_lock do
@@ -70,7 +71,7 @@ module ContentPipeline
         address_queued_by_save = address.present? && (address.street_address_changed? || address.city_changed?)
         @service.enriched_at = Time.current
         @service.save!
-        back_with_filled_in_version unless @service.snapshot_text == before
+        back_with_filled_in_version(embedded) unless @service.snapshot_text == before
         true
       end
 
@@ -92,9 +93,9 @@ module ContentPipeline
     # What AI filled in is a new version of the service, credited to whoever
     # asked for it. A sign-off on the version it replaces is renewed rather
     # than lost, still by whoever made it and how.
-    def back_with_filled_in_version
+    def back_with_filled_in_version(embedded)
       previous = @service.current_service_document
-      link = @service.add_version!(via: "ai", by: @service.enrichment_requested_by)
+      link = @service.add_version!(via: "ai", by: @service.enrichment_requested_by, embedded: embedded)
       return unless previous&.confirmed_at
 
       link.update!(confirmed_at: @service.enriched_at, confirmed_by: previous.confirmed_by,

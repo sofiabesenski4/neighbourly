@@ -273,6 +273,42 @@ RSpec.describe ContentPipeline::Enricher do
     expect(service.reload.enriched_at).to be_nil
   end
 
+  # A slow embedding service would otherwise hold up everyone else saving
+  # or confirming the same service.
+  it "embeds what it filled in before it holds the service" do
+    service
+    steps = []
+    allow(ContentPipeline::Embedder).to receive(:embed) do
+      steps << :embed
+      Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0)
+    end
+    allow(service).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+      steps << :lock
+      original.call(*args, &block)
+    end
+
+    described_class.new(service).enrich!
+
+    expect(steps).to eq([:embed, :lock])
+    expect(service.reload.document).to have_attributes(content: include("Hours: Weekdays noon to 1pm"), embedding: be_present)
+  end
+
+  it "embeds what it filled in again when the service changed while it waited" do
+    service
+    early = Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0)
+    late = Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0).tap { |vector| vector[0] = 1.0 }
+    allow(ContentPipeline::Embedder).to receive(:embed).and_return(early, late)
+    allow(service).to receive(:with_lock).and_wrap_original do |original, *args, &block|
+      Service.where(id: service.id).update_all(closed: true)
+      original.call(*args, &block)
+    end
+
+    described_class.new(service).enrich!
+
+    expect(service.reload.document.content).to include("Hours: Weekdays noon to 1pm", "Closed: Yes")
+    expect(service.document.embedding.to_a).to eq(late)
+  end
+
   describe "while the model is answering" do
     it "saves nothing when another run enriched the service" do
       allow(chat).to receive(:ask) do
