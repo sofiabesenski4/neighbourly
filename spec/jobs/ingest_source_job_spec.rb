@@ -81,21 +81,21 @@ RSpec.describe IngestSourceJob do
       allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
     end
 
-    it "marks the source failed with the reason and re-raises" do
-      expect { described_class.perform_now(source) }.to raise_error(ActiveRecord::RecordNotSaved)
+    it "marks the source failed with the reason and tries again later" do
+      expect { described_class.perform_now(source) }.to have_enqueued_job(described_class).with(source)
 
       expect(source.reload).to be_ingestion_failed
       expect(source.ingestion_error).to eq("Failed to generate embedding: embedding service unavailable")
     end
 
     it "keeps the upload so the job can be retried" do
-      expect { described_class.perform_now(source) }.to raise_error(ActiveRecord::RecordNotSaved)
+      described_class.perform_now(source)
 
       expect(source.reload.upload_content).to eq(csv)
     end
 
     it "clears the previous error when retried" do
-      expect { described_class.perform_now(source) }.to raise_error(ActiveRecord::RecordNotSaved)
+      described_class.perform_now(source)
       # The embedding service is back.
       allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.0))
 
@@ -103,6 +103,15 @@ RSpec.describe IngestSourceJob do
 
       expect(source.reload).to be_ingestion_succeeded
       expect(source.ingestion_error).to be_nil
+    end
+
+    it "keeps the original error when the source was deleted mid-run" do
+      allow_any_instance_of(ContentPipeline::Ingester).to receive(:ingest) do
+        Source.where(id: source.id).delete_all
+        raise ContentPipeline::Parsers::ParseError, "could not be read as CSV"
+      end
+
+      expect { described_class.perform_now(source) }.to raise_error(ContentPipeline::Parsers::ParseError)
     end
   end
 

@@ -272,7 +272,8 @@ RSpec.describe "Sources", type: :system do
         allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
         upload_csv
 
-        expect { perform_enqueued_jobs }.to raise_error(ActiveRecord::RecordNotSaved)
+        # The job tries again later, as the embedding service may come back.
+        perform_enqueued_jobs
         visit source_path(Source.last)
 
         expect(page).to have_content("Ingestion failed")
