@@ -19,10 +19,7 @@ class UsersController < ApplicationController
   def update
     authorize @user
 
-    attrs = user_params
-    attrs[:admin] = params[:user][:admin] if current_user.admin? && params[:user].key?(:admin)
-
-    if @user.update(attrs)
+    if @user.update(user_params)
       redirect_to @user, notice: "User was successfully updated."
     else
       render :edit, status: :unprocessable_entity
@@ -47,7 +44,10 @@ class UsersController < ApplicationController
     @user = User.find(params[:id])
   end
 
+  # Only admins grant or revoke admin.
   def user_params
-    params.require(:user).permit(:email, :organization_id)
+    fields = [:email, :organization_id]
+    fields << :admin if current_user.admin?
+    params.expect(user: fields)
   end
 end

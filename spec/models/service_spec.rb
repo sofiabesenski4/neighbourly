@@ -115,6 +115,14 @@ Phone: 250-555-0199"), via: "import")
       expect(row.reload.embedding).to be_nil
     end
 
+    it "waits for a version being saved before taking its documents out of search" do
+      created = service(document: row)
+      expect(created).to receive(:lock!).ordered.and_call_original
+      expect(Document).to receive(:where).ordered.and_call_original
+
+      created.destroy!
+    end
+
     # A moderator removed it, so nothing it says can be found until it is confirmed again.
     it "takes its current document out of search when it is removed, and keeps a re-import's version out too" do
       created = service(document: row)

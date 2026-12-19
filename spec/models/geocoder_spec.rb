@@ -88,5 +88,28 @@ RSpec.describe Geocoder do
 
     request.to_return(status: 200, body: "<html>Maintenance</html>")
     expect { described_class.locate("919 Pandora Ave") }.to raise_error(Geocoder::Unavailable)
+
+    request.to_return(status: 200, body: [].to_json)
+    expect { described_class.locate("919 Pandora Ave") }.to raise_error(Geocoder::Unavailable)
+
+    request.to_return(status: 200, body: {}.to_json)
+    expect { described_class.locate("919 Pandora Ave") }.to raise_error(Geocoder::Unavailable)
+
+    request.to_raise(EOFError)
+    expect { described_class.locate("919 Pandora Ave") }.to raise_error(Geocoder::Unavailable)
+  end
+
+  it "returns nothing for a match it cannot read" do
+    stub_request(:get, Geocoder::ENDPOINT).with(query: hash_including({}))
+      .to_return(status: 200, body: {features: [{geometry: {coordinates: [-123.35, 48.42]}}]}.to_json)
+
+    expect(described_class.locate("919 Pandora Ave")).to be_nil
+
+    stub_geocoder(score: false)
+    expect(described_class.locate("919 Pandora Ave")).to be_nil
+
+    stub_request(:get, Geocoder::ENDPOINT).with(query: hash_including({}))
+      .to_return(status: 200, body: {features: [{geometry: [], properties: {score: 100, matchPrecision: "CIVIC_NUMBER"}}]}.to_json)
+    expect(described_class.locate("919 Pandora Ave")).to be_nil
   end
 end
