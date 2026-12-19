@@ -7,7 +7,7 @@ class Users::RegistrationsController < Devise::RegistrationsController
   # signups, kept generous enough for a shelter onboarding several people at
   # once from one connection.
   rate_limit to: 3, within: 1.hour,
-    by: -> { params.dig(:user, :email).to_s.downcase },
+    by: -> { nested_param(:user, :email).to_s.downcase },
     with: -> { rate_limit_exceeded("An account request for that address is already in progress. Please try again shortly.") },
     only: :create, name: "per-email"
   rate_limit to: 20, within: 1.hour,

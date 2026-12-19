@@ -28,6 +28,14 @@ class ApplicationController < ActionController::Base
     redirect_back fallback_location: root_path, alert: message
   end
 
+  # A field from a nested form, or nil. params.dig raises when the outer
+  # value was sent as a plain string, and that would crash before Devise or
+  # a rate limit could answer.
+  def nested_param(key, field)
+    outer = params[key]
+    outer[field] if outer.is_a?(ActionController::Parameters)
+  end
+
   def user_not_authorized
     flash[:alert] = "You are not authorized to perform this action."
     redirect_back(fallback_location: user_signed_in? ? root_path : new_user_session_path)

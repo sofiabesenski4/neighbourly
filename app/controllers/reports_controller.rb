@@ -8,7 +8,7 @@ class ReportsController < ApplicationController
   # and keep the per-IP ceiling loose so a busy shelter or library connection
   # does not run out of reports for everyone behind it.
   rate_limit to: 3, within: 1.hour,
-    by: -> { "#{request.remote_ip}:#{params.dig(:report, :document_id)}" },
+    by: -> { "#{request.remote_ip}:#{nested_param(:report, :document_id)}" },
     with: -> { rate_limit_exceeded("You've already reported this listing. Thank you — our moderators will review it.") },
     only: :create, name: "per-document"
   rate_limit to: 30, within: 1.hour,
@@ -81,6 +81,6 @@ class ReportsController < ApplicationController
   private
 
   def report_params
-    params.require(:report).permit(:document_id, :reason, :details)
+    params.expect(report: [:document_id, :reason, :details])
   end
 end

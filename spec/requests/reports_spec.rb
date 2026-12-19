@@ -260,4 +260,10 @@ RSpec.describe "Reports", type: :request do
       end
     end
   end
+
+  it "refuses a report sent as plain text rather than a form" do
+    post reports_path, params: "report=x", headers: {"CONTENT_TYPE" => "application/x-www-form-urlencoded"}
+
+    expect(response).to have_http_status(:bad_request)
+  end
 end
