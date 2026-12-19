@@ -37,12 +37,15 @@ module ContentPipeline
       waiting = []
       @uploaded = Set.new
       one_import_at_a_time do
-        chunks.each_with_index do |chunk, index|
-          service = upsert_document(chunk)
-          waiting << service if service
-          Rails.logger.info "[ContentPipeline] Embedded chunk #{index + 1}/#{chunks.size}"
+        if @source.html?
+          refresh_page(chunks)
+        else
+          chunks.each_with_index do |chunk, index|
+            service = upsert_document(chunk)
+            waiting << service if service
+            Rails.logger.info "[ContentPipeline] Embedded chunk #{index + 1}/#{chunks.size}"
+          end
         end
-        withdraw_dropped_page_chunks(chunks)
       ensure
         # Rows saved before a later row fails are kept, so their services are
         # filled in and confirmed too.
@@ -87,6 +90,31 @@ module ContentPipeline
       end
     end
 
+    # A web page goes in whole or not at all, so a failure partway never
+    # leaves some of its new text in search beside parts it no longer says.
+    # Every chunk is embedded before anything is written, so a slow or
+    # failing embedding provider holds no rows and changes nothing.
+    def refresh_page(chunks)
+      documents = @source.documents.where(external_id: chunks.pluck(:external_id)).order(:id).index_by(&:external_id)
+      embeddings = chunks.each_with_index.to_h do |chunk, index|
+        document = documents[chunk[:external_id]]
+        # Unchanged text stays as it is in search, or out of it, as when a
+        # moderator removed it after a report.
+        unchanged = document&.content == chunk[:content]
+        Rails.logger.info "[ContentPipeline] Embedded chunk #{index + 1}/#{chunks.size}"
+        [chunk[:external_id], unchanged ? document.embedding : ContentPipeline::Embedder.embed(chunk[:content])]
+      end
+
+      Document.transaction do
+        chunks.each do |chunk|
+          document = documents[chunk[:external_id]] || @source.documents.build(external_id: chunk[:external_id])
+          document.assign_attributes(chunk.slice(:title, :content, :metadata).merge(embedding: embeddings[chunk[:external_id]]))
+          document.save_with_category_names!(chunk[:categories] || [])
+        end
+        withdraw_dropped_page_chunks(chunks)
+      end
+    end
+
     # Chunks a web page no longer has are taken out of search, so chat stops
     # citing what the page used to say. They are kept for the reports and
     # chat citations made from them. One the page has again goes back in
@@ -94,7 +122,7 @@ module ContentPipeline
     # A page that came back empty is left in search, as it is more likely
     # broken than emptied.
     def withdraw_dropped_page_chunks(chunks)
-      return unless @source.source_type == "html" && chunks.any?
+      return if chunks.empty?
 
       @source.documents.where.not(external_id: chunks.pluck(:external_id)).update_all(embedding: nil)
     end
@@ -123,7 +151,8 @@ module ContentPipeline
     # Imports of one source run one at a time, however they were started,
     # so two can't both add the first version of a new row, or each compare
     # a row with a version the other is replacing. It is a database lock held
-    # outside any transaction, so each row is still saved as it goes.
+    # outside any transaction, so each row of a file is still saved as it
+    # goes. A web page is saved whole, in refresh_page.
     IMPORT_LOCK = 7417
 
     def one_import_at_a_time
@@ -150,8 +179,7 @@ module ContentPipeline
     def write_document(document, chunk)
       # An unchanged row is left as it is, so its service keeps what AI and
       # people filled in. It only gets a service when it has none, as when an
-      # admin deleted it. Web page chunks are always written: their metadata
-      # doesn't hold their text.
+      # admin deleted it.
       if chunk[:service] && document.persisted? && Document.same_row?(document.metadata, chunk[:metadata])
         service = document.service || back_new_service_with(document, chunk)
         @uploaded << document.id
@@ -159,8 +187,7 @@ module ContentPipeline
       end
 
       # A row that backs a service is kept as it was, as a record of what the
-      # service said. A changed row is a new version of it. Web page chunks
-      # back no service, so they are rewritten in place.
+      # service said. A changed row is a new version of it.
       previous = document if chunk[:service] && document.persisted?
       document = @source.documents.build(external_id: chunk[:external_id]) if previous
       # The new version's address is what this row gives.

@@ -165,9 +165,43 @@ RSpec.describe ContentPipeline::Ingester do
         it "leaves the page in search when the shorter page fails to go in" do
           allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
 
-          expect { ingester.ingest(short_page) }.to raise_error(ActiveRecord::RecordNotSaved)
+          expect { ingester.ingest(short_page) }.to raise_error(RubyLLM::Error)
 
           expect(Document.with_embeddings.count).to eq(Document.count)
+        end
+
+        # Otherwise its first chunks would say the new page while the rest
+        # still said the old one.
+        it "changes nothing when the new page fails partway through" do
+          before = Document.order(:id).pluck(:content, :embedding)
+          embedded = 0
+          allow(ContentPipeline::Embedder).to receive(:embed) do
+            embedded += 1
+            raise RubyLLM::Error, "embedding service unavailable" if embedded == 2
+
+            Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.5)
+          end
+
+          expect { ingester.ingest(page(*schedule("Dinners", %w[Monday Tuesday]))) }.to raise_error(RubyLLM::Error)
+
+          expect(Document.order(:id).pluck(:content, :embedding)).to eq(before)
+        end
+
+        it "doesn't embed a page again when it hasn't changed" do
+          expect(ContentPipeline::Embedder).not_to receive(:embed)
+
+          ingester.ingest(long_page)
+        end
+
+        it "keeps a part a moderator removed out of search while the page still says it" do
+          removed = Document.order(:id).second
+          removed.update_column(:embedding, nil)
+          expect(ContentPipeline::Embedder).not_to receive(:embed)
+
+          ingester.ingest(long_page)
+
+          expect(removed.reload.embedding).to be_nil
+          expect(Document.with_embeddings.count).to eq(Document.count - 1)
         end
       end
     end
