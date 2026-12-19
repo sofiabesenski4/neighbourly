@@ -29,7 +29,7 @@ class ReportsController < ApplicationController
     if @report.save
       redirect_back fallback_location: root_path, notice: "Thank you. Your report has been submitted."
     else
-      redirect_back fallback_location: root_path, alert: "Could not submit report. Please try again."
+      redirect_back fallback_location: root_path, alert: @report.errors[:details].first || "Could not submit report. Please try again."
     end
   end
 

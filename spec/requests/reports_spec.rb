@@ -105,6 +105,14 @@ RSpec.describe "Reports", type: :request do
         expect(report.user).to be_nil
         expect(report.reason).to eq("false information")
       end
+
+      it "turns away details over 2,000 characters and says why" do
+        expect {
+          post reports_path, params: {report: {document_id: document.id, reason: "other", details: "a" * 2001}}
+        }.not_to change(Report, :count)
+
+        expect(flash[:alert]).to eq("Keep your details to 2,000 characters or fewer.")
+      end
     end
   end
 

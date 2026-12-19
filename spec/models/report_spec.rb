@@ -34,6 +34,11 @@ RSpec.describe Report, type: :model do
       expect(build_report(status: "archived")).not_to be_valid
     end
 
+    it "allows details up to 2,000 characters" do
+      expect(build_report(details: "a" * 2000)).to be_valid
+      expect(build_report(details: "a" * 2001)).not_to be_valid
+    end
+
     it "defaults status to pending" do
       report = Report.new
       expect(report.status).to eq("pending")
