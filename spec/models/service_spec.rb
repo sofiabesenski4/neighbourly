@@ -152,6 +152,42 @@ Phone: 250-555-0199"), via: "import")
       expect(created.snapshot_text).not_to include("Old Society")
     end
 
+    # A slow embedding service would otherwise hold up everyone else saving
+    # or confirming the same service.
+    it "embeds a submitted version before it holds the service" do
+      created = service(document: row)
+      steps = []
+      allow(ContentPipeline::Embedder).to receive(:embed) do
+        steps << :embed
+        Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0)
+      end
+      allow(created).to receive(:lock!).and_wrap_original do |original, *args|
+        steps << :lock
+        original.call(*args)
+      end
+
+      expect(created.submit({hours: "Noon"}, by: nil)).to be(true)
+
+      expect(steps).to eq([:embed, :lock])
+      expect(created.reload.document).to have_attributes(content: include("Hours: Noon"), embedding: be_present)
+    end
+
+    it "embeds a submitted version again when the service changed while it waited" do
+      created = service(document: row)
+      early = Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0)
+      late = Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0).tap { |vector| vector[0] = 1.0 }
+      allow(ContentPipeline::Embedder).to receive(:embed).and_return(early, late)
+      allow(created).to receive(:lock!).and_wrap_original do |original, *args|
+        Service.where(id: created.id).update_all(phone: "250-555-0100")
+        original.call(*args)
+      end
+
+      created.submit({hours: "Noon"}, by: nil)
+
+      expect(created.reload.document.content).to include("Phone: 250-555-0100", "Hours: Noon")
+      expect(created.document.embedding.to_a).to eq(late)
+    end
+
     it "outlives its documents" do
       created = service(document: row)
 

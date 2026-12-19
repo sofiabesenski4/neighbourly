@@ -138,6 +138,7 @@ class Service < ApplicationRecord
   # what was left blank, on behalf of whoever submitted it. Returns false,
   # with errors, when the details or the version can't be saved.
   def submit(attributes, by:, enrich: false)
+    embedded = embed_ahead { assign_attributes(attributes) } if persisted?
     transaction do
       # Locking reloads the service, so a change saved since the form was
       # loaded, such as AI's, is what this submission is compared with.
@@ -148,7 +149,7 @@ class Service < ApplicationRecord
       restoring = removed?
       self.removed_at = nil
       save!
-      add_version!(via: "form", by: by) if snapshot_text != before || document.nil? || restoring
+      add_version!(via: "form", by: by, embedded: embedded) if snapshot_text != before || document.nil? || restoring
       confirm!(by: by, method: "form") if by
       true
     end
@@ -158,10 +159,36 @@ class Service < ApplicationRecord
   end
 
   # Writes what the service says now as a document in Form Entries, and
-  # makes it the current version, credited to by.
-  def add_version!(via:, by: nil)
-    version = Source.form_entry_source.documents.create!(title: name, content: snapshot_text, category_names: category_names)
+  # makes it the current version, credited to by. embedded is what
+  # embed_ahead gave, used when the service still says the same.
+  def add_version!(via:, by: nil, embedded: nil)
+    text = snapshot_text
+    embedding = embedded&.last if embedded&.first == text
+    version = Source.form_entry_source.documents.create!(title: name, content: text, category_names: category_names, embedding: embedding)
     back_with!(version, via: via, by: by)
+  end
+
+  # What the service would say once the block's change is made, and its
+  # embedding, as [text, embedding]. Worked out before the service is locked,
+  # so a slow embedding service keeps nobody else waiting. Nothing the block
+  # changes is kept. Nil when the change needs no new version, or when the
+  # embedding service fails, so the version embeds itself as it is saved.
+  def embed_ahead
+    reload
+    before = snapshot_text
+    text = nil
+    transaction(requires_new: true) do
+      yield
+      text = snapshot_text
+      raise ActiveRecord::Rollback
+    end
+    return if text == before && document && !removed?
+
+    [text, ContentPipeline::Embedder.embed(text)]
+  rescue RubyLLM::Error
+    nil
+  ensure
+    reload
   end
 
   # Something the service names changed outside its own form, like its
