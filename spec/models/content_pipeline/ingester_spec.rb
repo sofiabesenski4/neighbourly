@@ -187,6 +187,27 @@ RSpec.describe ContentPipeline::Ingester do
           expect(Document.order(:id).pluck(:content, :embedding)).to eq(before)
         end
 
+        # A job caches identical queries. A failed import writes nothing, so
+        # without care the next one would be handed the lock's cached answer.
+        it "takes the import lock again after a failed import in the same job" do
+          held = []
+          allow(ContentPipeline::Embedder).to receive(:embed) do
+            held << ActiveRecord::Base.connection.uncached do
+              ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+            end
+            raise RubyLLM::Error, "embedding service unavailable" if held.one?
+
+            Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0)
+          end
+
+          ActiveRecord::Base.cache do
+            expect { ingester.ingest(short_page) }.to raise_error(RubyLLM::Error)
+            ingester.ingest(short_page)
+          end
+
+          expect(held).to eq([1, 1])
+        end
+
         it "doesn't embed a page again when it hasn't changed" do
           expect(ContentPipeline::Embedder).not_to receive(:embed)
 

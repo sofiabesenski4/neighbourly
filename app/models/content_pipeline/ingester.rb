@@ -155,12 +155,14 @@ module ContentPipeline
     # goes. A web page is saved whole, in refresh_page.
     IMPORT_LOCK = 7417
 
+    # Uncached, as a second import of the source in the same job or script
+    # would otherwise be handed the first one's answer and never take the lock.
     def one_import_at_a_time
       connection = ActiveRecord::Base.connection
-      connection.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_lock(?, ?)", IMPORT_LOCK, @source.id]))
+      connection.uncached { connection.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_lock(?, ?)", IMPORT_LOCK, @source.id])) }
       yield
     ensure
-      connection&.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_unlock(?, ?)", IMPORT_LOCK, @source.id]))
+      connection&.uncached { connection.select_value(ActiveRecord::Base.sanitize_sql_array(["SELECT pg_advisory_unlock(?, ?)", IMPORT_LOCK, @source.id])) }
     end
 
     def upsert_document(chunk)
