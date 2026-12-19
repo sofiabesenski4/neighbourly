@@ -129,6 +129,102 @@ RSpec.describe ContentPipeline::Ingester do
 
         expect { ingester.ingest(html) }.not_to change(Service, :count)
       end
+
+      describe "when the page gets shorter" do
+        def page(*paragraphs)
+          "<html><head><title>Page</title></head><body>#{paragraphs.map { |text| "<p>#{text}</p>" }.join}</body></html>"
+        end
+
+        def schedule(meal, days) = days.map { |day| "#{meal} served on #{day}. " * 40 }
+
+        let(:long_page) { page(*schedule("Meals", %w[Monday Tuesday Wednesday Thursday])) }
+        let(:short_page) { page("Meals served on weekdays.") }
+
+        before { ingester.ingest(long_page) }
+
+        it "keeps the chunks the page no longer has, for their reports and citations, but takes them out of search" do
+          expect(Document.count).to be > 1
+
+          expect { ingester.ingest(short_page) }.not_to change(Document, :count)
+
+          expect(Document.with_embeddings.map(&:content)).to eq(["Meals served on weekdays."])
+        end
+
+        it "puts a chunk back in search when the page grows again" do
+          ingester.ingest(short_page)
+
+          ingester.ingest(page(*schedule("Dinners", %w[Monday Tuesday Wednesday Thursday Friday])))
+
+          expect(Document.with_embeddings.count).to eq(Document.count)
+        end
+
+        it "leaves the page in search when it comes back empty" do
+          expect { ingester.ingest(page("")) }.not_to change(Document.with_embeddings, :count)
+        end
+
+        it "leaves the page in search when the shorter page fails to go in" do
+          allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error, "embedding service unavailable")
+
+          expect { ingester.ingest(short_page) }.to raise_error(RubyLLM::Error)
+
+          expect(Document.with_embeddings.count).to eq(Document.count)
+        end
+
+        # Otherwise its first chunks would say the new page while the rest
+        # still said the old one.
+        it "changes nothing when the new page fails partway through" do
+          before = Document.order(:id).pluck(:content, :embedding)
+          embedded = 0
+          allow(ContentPipeline::Embedder).to receive(:embed) do
+            embedded += 1
+            raise RubyLLM::Error, "embedding service unavailable" if embedded == 2
+
+            Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.5)
+          end
+
+          expect { ingester.ingest(page(*schedule("Dinners", %w[Monday Tuesday]))) }.to raise_error(RubyLLM::Error)
+
+          expect(Document.order(:id).pluck(:content, :embedding)).to eq(before)
+        end
+
+        # A job caches identical queries. A failed import writes nothing, so
+        # without care the next one would be handed the lock's cached answer.
+        it "takes the import lock again after a failed import in the same job" do
+          held = []
+          allow(ContentPipeline::Embedder).to receive(:embed) do
+            held << ActiveRecord::Base.connection.uncached do
+              ActiveRecord::Base.connection.select_value("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()")
+            end
+            raise RubyLLM::Error, "embedding service unavailable" if held.one?
+
+            Array.new(ContentPipeline::Embedder::DIMENSIONS, 0.0)
+          end
+
+          ActiveRecord::Base.cache do
+            expect { ingester.ingest(short_page) }.to raise_error(RubyLLM::Error)
+            ingester.ingest(short_page)
+          end
+
+          expect(held).to eq([1, 1])
+        end
+
+        it "doesn't embed a page again when it hasn't changed" do
+          expect(ContentPipeline::Embedder).not_to receive(:embed)
+
+          ingester.ingest(long_page)
+        end
+
+        it "keeps a part a moderator removed out of search while the page still says it" do
+          removed = Document.order(:id).second
+          removed.update_column(:embedding, nil)
+          expect(ContentPipeline::Embedder).not_to receive(:embed)
+
+          ingester.ingest(long_page)
+
+          expect(removed.reload.embedding).to be_nil
+          expect(Document.with_embeddings.count).to eq(Document.count - 1)
+        end
+      end
     end
 
     context "with a CSV source" do
