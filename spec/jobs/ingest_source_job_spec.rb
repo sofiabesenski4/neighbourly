@@ -12,6 +12,13 @@ RSpec.describe IngestSourceJob do
     expect { described_class.perform_now(source) }.to change(source.documents, :count).by(2)
   end
 
+  it "leaves a source being deleted alone" do
+    source.update!(deletion_requested_at: Time.current)
+
+    expect { described_class.perform_now(source) }.not_to change(Document, :count)
+    expect(source.reload).to be_ingestion_pending
+  end
+
   it "queues enrichment for each row's service not yet enriched" do
     described_class.perform_now(source)
 
@@ -125,7 +132,7 @@ RSpec.describe IngestSourceJob do
   it "runs one ingestion per source at a time" do
     other = Source.create!(name: "Other", source_type: "csv")
 
-    expect(described_class.new(source).concurrency_key).to eq("IngestSourceJob/Source/#{source.id}")
+    expect(described_class.new(source).concurrency_key).to eq("source/Source/#{source.id}")
     expect(described_class.new(other).concurrency_key).not_to eq(described_class.new(source).concurrency_key)
     expect(described_class.concurrency_limit).to eq(1)
   end

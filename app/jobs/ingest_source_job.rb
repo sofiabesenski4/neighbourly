@@ -6,7 +6,8 @@ class IngestSourceJob < ApplicationJob
   # Two runs for one source would write the same documents at once, and the
   # loser's unique-index error would mark the source failed mid-ingestion.
   # Solid Queue holds a second run until the first finishes.
-  limits_concurrency to: 1, key: ->(source, *) { source }, duration: 1.hour
+  # DestroySourceJob shares the slot, so a source isn't deleted mid-ingestion.
+  limits_concurrency to: 1, key: ->(source, *) { source }, group: "source", duration: 1.hour
 
   # A blip at the AI or embedding provider partway through a large upload
   # would otherwise leave it failed with no way to start it again. Rows
@@ -21,7 +22,7 @@ class IngestSourceJob < ApplicationJob
 
   # uploaded_by confirms the services the upload brings in.
   def perform(source, uploaded_by = nil)
-    return if source.upload_content.nil?
+    return if source.upload_content.nil? || source.deleting?
 
     source.update!(ingestion_status: :ingesting, ingestion_error: nil)
     ContentPipeline::Ingester.new(source, confirmed_by: uploaded_by).ingest(source.upload_content)
