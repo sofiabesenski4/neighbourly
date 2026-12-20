@@ -27,16 +27,16 @@ class FlyersController < ApplicationController
     only: :preview, if: -> { request.format.json? }
 
   def new
-    selection = flyer_params
-    @flyer = Flyer.new(selection)
-    @flyer.categories = Flyer.available_categories.keys unless selection.key?(:categories)
+    attributes = flyer_params.flyer_attributes
+    @flyer = Flyer.new(attributes)
+    @flyer.categories = Flyer.available_categories.keys unless attributes.key?(:categories)
     return if @flyer.valid?
 
     render :new, status: :unprocessable_content
   end
 
   def from_questionnaire
-    @flyer = Flyer.new(flyer_params.slice(:categories, :query, :sort, :lat, :lng))
+    @flyer = Flyer.new(flyer_params.flyer_attributes.slice(:categories, :query, :sort, :lat, :lng))
     unless @flyer.valid?
       render :new, status: :unprocessable_content
       return
@@ -50,14 +50,8 @@ class FlyersController < ApplicationController
   end
 
   def preview
-    @flyer = Flyer.new(flyer_params)
-    unless @flyer.valid?
-      respond_to do |format|
-        format.html { render :new, status: :unprocessable_content }
-        format.json { render json: {errors: @flyer.errors.full_messages}, status: :unprocessable_content }
-      end
-      return
-    end
+    @flyer = Flyer.new(flyer_params.flyer_attributes)
+    return render_flyer_errors unless @flyer.valid?
 
     if request.format.html?
       filters = @flyer.filters.compact_blank
@@ -67,18 +61,10 @@ class FlyersController < ApplicationController
       return
     end
 
-    origin = coordinates_origin
-    @sections = CategorySearch.call(**search_filters, origin: origin, service_ids: @flyer.service_ids)
+    origin = @flyer.origin
+    sections = CategorySearch.call(**@flyer.search_filters, origin: origin)
     respond_to do |format|
-      format.json do
-        palette = FlyerCategoryPalette.new(@sections.reject(&:label).map(&:name))
-        render json: {categories: @sections.map { |section|
-          colour = section.label ? nil : palette.colour_for(section.name)
-          {key: section.category&.id&.to_s, name: section.name,
-           colour: colour,
-           resources: section.resources.map { |resource| ResourceCard.new(resource, origin: origin).as_json }}
-        }}
-      end
+      format.json { render json: FlyerPreview.new(sections, origin: origin).as_json }
     end
   rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed => error
     Rails.error.report(error, context: {feature: "category_preview", categories: @flyer&.categories})
@@ -98,7 +84,7 @@ class FlyersController < ApplicationController
   # lets the person carry on, because the guide can still print. Otherwise the page
   # keeps the coordinates for the preview and printout, so it needn't look up again.
   def locate
-    @flyer = Flyer.new(flyer_params)
+    @flyer = Flyer.new(flyer_params.flyer_attributes)
     unless @flyer.valid?
       render json: {errors: @flyer.errors.full_messages}, status: :unprocessable_content
       return
@@ -115,45 +101,22 @@ class FlyersController < ApplicationController
   end
 
   def create
-    @flyer = Flyer.new(flyer_params.to_h.merge(print_settings))
+    @flyer = Flyer.new(flyer_params.flyer_attributes.to_h.merge(flyer_params.print_settings))
+    return render_flyer_errors unless @flyer.valid?
 
-    unless @flyer.valid?
-      render_invalid_flyer
-      return
-    end
-
-    origin = printout_origin
+    origin = @flyer.origin(lookup: true)
     if @flyer.near && origin.nil?
       @flyer.errors.add(:base, NEAR_NOT_FOUND)
-      render_invalid_flyer
-      return
+      return render_flyer_errors
     end
 
-    filters = search_filters
-    filters[:service_ids] = @flyer.service_ids if @flyer.service_ids
-    pdf = FlyerGenerator.call(**filters, **@flyer.pdf_options, origin: origin, site_url: root_url)
-
+    pdf = FlyerGenerator.call(**@flyer.search_filters, **@flyer.pdf_options, origin: origin, site_url: root_url)
     if pdf.present?
       send_data pdf, filename: "neighbourly-flyer.pdf", type: "application/pdf", disposition: "inline"
+    elsif request.format.pdf?
+      render json: {errors: [@flyer.empty_result_message]}, status: :not_found
     else
-      message = if @flyer.service_ids
-        "None of the selected resources are available to print. Refresh the preview and choose again."
-      elsif @flyer.organizations == []
-        "Choose at least one organization to print."
-      elsif @flyer.query.present?
-        "No resources match your search."
-      elsif filters[:organizations]
-        "No resources from those organizations match. Try another selection."
-      elsif @flyer.categories.empty?
-        "No resources are available to print."
-      else
-        "No resources matched those categories. Try another selection."
-      end
-      if request.format.pdf?
-        render json: {errors: [message]}, status: :not_found
-      else
-        redirect_to new_flyer_path, notice: message
-      end
+      redirect_to new_flyer_path, notice: @flyer.empty_result_message
     end
   rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::ConnectionFailed => error
     Rails.error.report(error, context: {feature: "category_flyer", categories: @flyer&.categories})
@@ -167,42 +130,16 @@ class FlyersController < ApplicationController
 
   private
 
-  def search_filters
-    filters = @flyer.filters
-    # A complete manual selection is the full guide, including uncategorized resources.
-    if @flyer.sort != Flyer::SELECTION_SORT && @flyer.categories.any? &&
-        @flyer.categories.size == Flyer.available_categories.size
-      filters[:categories] = []
-    end
-    if @flyer.organizations.present? && @flyer.organizations.size == Flyer.available_organizations.size
-      filters.delete(:organizations)
-    end
-    filters
-  end
-
   # Landmarks like "Central Library" and shorthand like "Douglas & Yates" don't get a
   # trustworthy match from the geocoder, so this shows the forms that do work.
   NEAR_NOT_FOUND = "We couldn't find that location. Try a street address or intersection, " \
     "like 919 Pandora Ave or Douglas St and Yates St."
   private_constant :NEAR_NOT_FOUND
 
-  # Where the printout measures distances from, if anywhere. Coordinates are used when
-  # the page has them. A typed place alone is looked up here: that's the form without
-  # JavaScript, or a place the builder couldn't check during an outage.
-  def printout_origin
-    coordinates_origin || (@flyer.near && FlyerOrigin.locate(@flyer.near))
-  end
-
-  # The origin from submitted coordinates, which never calls the geocoder. The preview
-  # only uses this, so that changing categories can't send anything to an outside service.
-  def coordinates_origin
-    FlyerOrigin.from_coordinates(@flyer.coordinates, label: @flyer.near) if @flyer.coordinates
-  end
-
-  # Builder pages expect a JSON error for their PDF request. A form submitted
-  # without JavaScript gets the page again, showing the errors.
-  def render_invalid_flyer
-    if request.format.pdf?
+  # Builder pages expect a JSON error for their preview and PDF requests. A form
+  # submitted without JavaScript gets the page again, showing the errors.
+  def render_flyer_errors
+    if request.format.json? || request.format.pdf?
       render json: {errors: @flyer.errors.full_messages}, status: :unprocessable_content
     else
       render :new, status: :unprocessable_content
@@ -211,52 +148,14 @@ class FlyersController < ApplicationController
 
   # A malformed filter is an error, rather than an instruction to show all.
   def reject_malformed_selection
-    return unless params.key?(:flyer)
+    return if flyer_params.errors.empty?
 
-    input = params[:flyer]
-    supported = input.is_a?(ActionController::Parameters)
     @flyer = Flyer.new
-    if supported
-      list_fields = %w[categories organizations service_ids]
-      text_fields = %w[query sort near lat lng detail_level]
-      unexpected = input.keys - list_fields - text_fields
-      @flyer.errors.add(:base, "Unsupported flyer filters: #{unexpected.join(", ")}") if unexpected.any?
-      input.slice(*text_fields).each do |field, value|
-        @flyer.errors.add(field, "must be text") unless value.is_a?(String)
-      end
-      input.slice(*list_fields).each do |field, value|
-        if !value.nil? && !(value.is_a?(Array) && value.all?(String))
-          @flyer.errors.add(field, "must be provided as a list")
-        end
-      end
-    else
-      @flyer.errors.add(:categories, "must be provided as a list")
-    end
-    return if @flyer.errors.empty?
-
-    if request.format.json? || request.format.pdf?
-      render json: {errors: @flyer.errors.full_messages}, status: :unprocessable_content
-    else
-      render :new, status: :unprocessable_content
-    end
+    @flyer.errors.merge!(flyer_params.errors)
+    render_flyer_errors
   end
 
   def flyer_params
-    flyer = params.fetch(:flyer, {})
-    flyer.is_a?(ActionController::Parameters) ? flyer.permit(:query, :sort, :near, :lat, :lng, :detail_level, categories: [], organizations: [], service_ids: []) : {}
-  end
-
-  def print_settings
-    return {} unless params.key?(:print_settings)
-
-    settings = params[:print_settings]
-    return {include_map: nil} unless settings.is_a?(ActionController::Parameters)
-
-    %i[include_map text_size].each_with_object({}) do |key, options|
-      next unless settings.key?(key)
-
-      value = settings[key]
-      options[key] = value.is_a?(String) ? value : ""
-    end.tap { |options| options[:details] = settings[:details] if settings.key?(:details) }
+    @flyer_params ||= FlyerParams.new(params)
   end
 end

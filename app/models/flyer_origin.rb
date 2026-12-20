@@ -1,7 +1,7 @@
 # The place a printout's distances are measured from: what the person typed, plus
 # where the geocoder says that is.
 #
-# Architecture: FlyersController calls FlyerOrigin.locate while generating a printout
+# Architecture: FlyersController looks the place up through Flyer#origin while generating a printout
 # and passes the result through FlyerGenerator to FlyerPdf and ResourceCard. This is
 # the one lookup that happens while printing, because we can't know the place in
 # advance. Resource locations are still read from what was saved earlier.
