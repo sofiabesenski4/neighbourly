@@ -106,7 +106,7 @@ RSpec.describe "Reports", type: :system do
         click_button "Accept removal"
 
         expect(page).to have_content("removed from search results")
-        expect(report.reload.status).to eq("valid")
+        expect(report.reload.status).to eq("accepted")
         expect(document.reload.embedding).to be_nil
       end
 
@@ -129,8 +129,8 @@ RSpec.describe "Reports", type: :system do
         visit reports_path
         first("button", text: "Accept removal").click
 
-        expect(report1.reload.status).to eq("valid")
-        expect(report2.reload.status).to eq("valid")
+        expect(report1.reload.status).to eq("accepted")
+        expect(report2.reload.status).to eq("accepted")
       end
 
       it "preserves the document record" do
