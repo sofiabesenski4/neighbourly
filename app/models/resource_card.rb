@@ -44,10 +44,10 @@ class ResourceCard
       ["Email", text(service.email)],
       ["Website", text(service.website)],
       ["Ages served", ages],
-      ["Eligibility", detail("gender", "eligibility")],
-      ["Languages", detail("languages", "language", "language services")],
+      ["Eligibility", detail(*Service::DETAIL_HEADERS.fetch("eligibility"))],
+      ["Languages", detail(*Service::DETAIL_HEADERS.fetch("languages"))],
       ["Notes", detail("notes")],
-      ["Intake", detail("intake", "intake info")],
+      ["Intake", detail(*Service::DETAIL_HEADERS.fetch("intake"))],
       # Tells someone how far to trust the card, so it says when and how.
       ["Last confirmed", service.confirmation],
       ["Last updated", detail("last updated at", "last updated")],
@@ -119,6 +119,6 @@ class ResourceCard
       return "#{minimum}+" if minimum
       return "Up to #{maximum}" if maximum
     end
-    detail("age range", "ages", "age")
+    detail(*ResourceAttributes::AGE_HEADERS)
   end
 end

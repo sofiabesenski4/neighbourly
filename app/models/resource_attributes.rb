@@ -20,7 +20,7 @@ class ResourceAttributes
   NAMES = {"age_range" => :age_range}.freeze
 
   # Where ages may be saved, best first. ResourceCard shows the first of these too.
-  AGE_HEADERS = ["age range", "ages", "age"].freeze
+  AGE_HEADERS = Service::DETAIL_HEADERS.fetch("ages")
 
   # Whether any service that people can see has a clear value for one of NAMES. Stops at the
   # first that does, so it's only slow when none has, and each is read in turn.

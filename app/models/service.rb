@@ -49,6 +49,15 @@ class Service < ApplicationRecord
   # the services form signs off what was submitted on its own.
   CHECKING_METHODS = CONFIRMATION_METHODS.except("upload", "form").freeze
 
+  # Additional details that printouts, questionnaires and AI all look for,
+  # each with the headers a source might save it under, best first.
+  DETAIL_HEADERS = {
+    "eligibility" => ["gender", "eligibility"],
+    "ages" => ["age range", "ages", "age"],
+    "languages" => ["languages", "language", "language services"],
+    "intake" => ["intake", "intake info"]
+  }.freeze
+
   # AI may still name an imported service whose row had no name.
   validates :name, presence: true, unless: :awaiting_enrichment?
 
@@ -161,11 +170,21 @@ class Service < ApplicationRecord
   # Writes what the service says now as a document in Form Entries, and
   # makes it the current version, credited to by. embedded is what
   # embed_ahead gave, used when the service still says the same.
-  def add_version!(via:, by: nil, embedded: nil)
+  #
+  # With keep_confirmation, a sign-off on the version it replaces carries
+  # over, still by whoever made it and how. confirmed_at renews it as of
+  # then, otherwise it keeps its own time.
+  def add_version!(via:, by: nil, embedded: nil, keep_confirmation: false, confirmed_at: nil)
+    previous = current_service_document if keep_confirmation
     text = snapshot_text
     embedding = embedded&.last if embedded&.first == text
     version = Source.form_entry_source.documents.create!(title: name, content: text, category_names: category_names, embedding: embedding)
-    back_with!(version, via: via, by: by)
+    link = back_with!(version, via: via, by: by)
+    if previous&.confirmed_at
+      link.update!(confirmed_at: confirmed_at || previous.confirmed_at, confirmed_by_id: previous.confirmed_by_id,
+        confirmation_method: previous.confirmation_method)
+    end
+    link
   end
 
   # What the service would say once the block's change is made, and its
@@ -202,9 +221,7 @@ class Service < ApplicationRecord
   def restate(by:)
     transaction do
       lock!
-      previous = current_service_document
-      link = add_version!(via: "form", by: by)
-      link.update!(previous.attributes.slice("confirmed_at", "confirmed_by_id", "confirmation_method")) if previous&.confirmed_at
+      add_version!(via: "form", by: by, keep_confirmation: true)
       true
     end
   # A service deleted meanwhile, or linked by someone else at the same time,
@@ -246,7 +263,7 @@ class Service < ApplicationRecord
       label = key.to_s.humanize
       next if details.key?(label)
 
-      details[label] = ApplicationController.helpers.service_detail_text(value)
+      details[label] = DetailText.format(value)
     end
     details.filter_map { |label, value| "#{label}: #{value}" if value.present? }
   end
