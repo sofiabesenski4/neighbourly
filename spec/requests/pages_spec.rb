@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Pages", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   describe "GET /" do
     shared_examples "a community-resource welcome" do
       it "offers the landing navigation with real destinations" do

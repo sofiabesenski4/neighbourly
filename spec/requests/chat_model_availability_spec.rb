@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Chat model availability", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "availability@example.com", password: "password123") }
   let(:default_model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }
   let(:other_model) { RubyLLM::Model.new(id: "gpt-test", name: "OpenAI chat", provider: "openai") }

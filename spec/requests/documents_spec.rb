@@ -4,8 +4,6 @@ require "rails_helper"
 # here, and deleted only when no service relies on them. Services are changed
 # through their own form, which adds a document.
 RSpec.describe "Documents", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:admin) { User.create!(email: "admin@example.com", password: "password123", admin: true) }
   let(:regular_user) { User.create!(email: "user@example.com", password: "password123") }
   let(:source) { Source.create!(name: "Directory", source_type: "csv") }

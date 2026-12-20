@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Users", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:admin_user) { User.create!(email: "admin@example.com", password: "password123", password_confirmation: "password123", admin: true) }
   let(:regular_user) { User.create!(email: "user@example.com", password: "password123", password_confirmation: "password123") }
   let(:target_user) { User.create!(email: "target@example.com", password: "password123", password_confirmation: "password123") }

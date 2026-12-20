@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Administration navigation", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:admin) { User.create!(email: "admin-navigation@example.com", password: "password123", admin: true) }
   let(:user) { User.create!(email: "member-navigation@example.com", password: "password123") }
   let(:model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }

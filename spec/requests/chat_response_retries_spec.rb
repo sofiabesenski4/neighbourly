@@ -1,7 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Chat response retries", type: :request do
-  include Devise::Test::IntegrationHelpers
   include ActiveJob::TestHelper
 
   let(:user) { User.create!(email: "retry-request@example.com", password: "password123") }

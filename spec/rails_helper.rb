@@ -89,7 +89,9 @@ RSpec.configure do |config|
   # arbitrary gems may also be filtered via:
   # config.filter_gems_from_backtrace("gem name")
 
-  # Include Devise test helpers for system specs
+  # Sign users in with Devise helpers in request specs and Warden helpers in
+  # system specs.
+  config.include Devise::Test::IntegrationHelpers, type: :request
   config.include Warden::Test::Helpers, type: :system
   config.after(type: :system) { Warden.test_reset! }
 end

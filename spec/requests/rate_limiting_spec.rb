@@ -4,8 +4,6 @@ require "rails_helper"
 # count through Action Controller's cache store, which rails_helper clears
 # between examples so counters do not leak across specs.
 RSpec.describe "Rate limiting", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "user@example.com", password: "password123") }
   let(:other_user) { User.create!(email: "other@example.com", password: "password123") }
 
@@ -16,14 +14,9 @@ RSpec.describe "Rate limiting", type: :request do
 
     before { user }
 
-    it "allows attempts up to the per-email limit" do
+    it "allows attempts up to the per-email limit, then turns away further guesses" do
       10.times { attempt(user.email) }
-
       expect(flash[:alert]).to eq("Invalid email or password.")
-    end
-
-    it "turns away further guesses at the same account" do
-      10.times { attempt(user.email) }
 
       attempt(user.email)
 
@@ -67,13 +60,9 @@ RSpec.describe "Rate limiting", type: :request do
 
     before { user }
 
-    it "allows reset requests up to the per-email limit" do
+    it "mails the same address up to the per-email limit, then stops" do
       expect { 3.times { request_reset(user.email) } }
         .to change { ActionMailer::Base.deliveries.count }.by(3)
-    end
-
-    it "stops mailing the same address once the limit is tripped" do
-      3.times { request_reset(user.email) }
 
       expect { request_reset(user.email) }
         .not_to change { ActionMailer::Base.deliveries.count }
@@ -97,13 +86,9 @@ RSpec.describe "Rate limiting", type: :request do
       }
     end
 
-    it "allows signups up to the per-IP limit" do
+    it "allows signups up to the per-IP limit, then turns away the same connection" do
       expect { 20.times { |i| register("signup#{i}@example.com") } }
         .to change(User, :count).by(20)
-    end
-
-    it "turns away further signups from the same connection" do
-      20.times { |i| register("signup#{i}@example.com") }
 
       expect { register("one-more@example.com") }.not_to change(User, :count)
 
@@ -124,15 +109,10 @@ RSpec.describe "Rate limiting", type: :request do
 
     before { sign_in user }
 
-    it "allows requests up to the burst limit" do
+    it "allows requests up to the burst limit, then turns the next away with an explanation" do
       5.times { post chats_path, params: params }
-
       expect(response).to redirect_to(chat_path(Chat.last))
       expect(Chat.count).to eq(5)
-    end
-
-    it "turns the next request away with an explanation" do
-      5.times { post chats_path, params: params }
 
       expect { post chats_path, params: params }.not_to change(Chat, :count)
 
@@ -151,23 +131,16 @@ RSpec.describe "Rate limiting", type: :request do
   end
 
   describe "POST /reports (anonymous)" do
-    let(:fake_vector) { Array.new(1536, 0.0) }
     let(:source) { Source.create!(name: "Test", url: "https://example.com", source_type: "csv") }
     let(:document) { source.documents.create!(title: "Test Shelter", content: "Test", external_id: "1") }
     let(:other_document) { source.documents.create!(title: "Other Shelter", content: "Test", external_id: "2") }
-
-    before { allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector) }
 
     def submit(doc)
       post reports_path, params: {report: {document_id: doc.id, reason: "out of date"}}
     end
 
-    it "allows repeat reports on one listing up to the per-document limit" do
+    it "accepts repeat reports on one listing up to the per-document limit, then turns away a fourth" do
       expect { 3.times { submit(document) } }.to change(Report, :count).by(3)
-    end
-
-    it "turns away a fourth report on the same listing" do
-      3.times { submit(document) }
 
       expect { submit(document) }.not_to change(Report, :count)
 
@@ -257,20 +230,17 @@ RSpec.describe "Rate limiting", type: :request do
 
     before { sign_in user }
 
-    it "allows requests up to the burst limit" do
-      expect {
-        10.times do
-          post chat_messages_path(chat), params: params
-          chat.chat_responses.last&.complete!
-        end
-      }.to have_enqueued_job(ChatResponseJob).exactly(10).times
-    end
-
-    it "turns the next request away with an explanation" do
-      10.times do
+    # Completes each reply so the next message is not refused for waiting on
+    # one still in progress.
+    def send_messages(count)
+      count.times do
         post chat_messages_path(chat), params: params
         chat.chat_responses.last&.complete!
       end
+    end
+
+    it "allows requests up to the burst limit, then turns the next away with an explanation" do
+      expect { send_messages(10) }.to have_enqueued_job(ChatResponseJob).exactly(10).times
 
       expect {
         post chat_messages_path(chat), params: params
@@ -281,10 +251,7 @@ RSpec.describe "Rate limiting", type: :request do
     end
 
     it "counts per user rather than per IP" do
-      10.times do
-        post chat_messages_path(chat), params: params
-        chat.chat_responses.last&.complete!
-      end
+      send_messages(10)
       other_chat = other_user.chats.create!
       sign_in other_user
 

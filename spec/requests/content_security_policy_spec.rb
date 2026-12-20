@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Content Security Policy", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "csp@example.com", password: "password123", password_confirmation: "password123") }
 
   before { sign_in user }

@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Messages", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:owner) { User.create!(email: "owner@example.com", password: "password123", password_confirmation: "password123") }
   let(:other_user) { User.create!(email: "other@example.com", password: "password123", password_confirmation: "password123") }
   let(:chat) { owner.chats.create! }

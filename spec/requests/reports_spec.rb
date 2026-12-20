@@ -1,16 +1,9 @@
 require "rails_helper"
 
 RSpec.describe "Reports", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:admin) { User.create!(email: "admin@example.com", password: "password123", password_confirmation: "password123", admin: true) }
   let(:regular_user) { User.create!(email: "user@example.com", password: "password123", password_confirmation: "password123") }
-  let(:fake_vector) { Array.new(1536, 0.0) }
   let(:source) { Source.create!(name: "Test", url: "https://example.com", source_type: "csv") }
-
-  before do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector)
-  end
 
   let(:document) { source.documents.create!(title: "Test Shelter", content: "Test content", external_id: "1") }
   let(:report) { Report.create!(document: document, user: regular_user, reason: "out of date", details: "Phone number changed") }

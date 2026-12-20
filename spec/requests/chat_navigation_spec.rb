@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Support page navigation", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "navigation@example.com", password: "password123") }
   let(:model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }
 

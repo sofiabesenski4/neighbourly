@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Conversation model selection", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "models@example.com", password: "password123") }
   let(:chat) { user.chats.create! }
   let(:default_model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }
