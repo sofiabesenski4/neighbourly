@@ -13,6 +13,7 @@ require "capybara/rspec"
 require "webmock/rspec"
 require_relative "support/chrome_storage_reset"
 require_relative "support/embeddings"
+require_relative "support/admin_only_policy"
 require_relative "support/service_helpers"
 
 # Allow localhost connections for system tests, block all other external HTTP

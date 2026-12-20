@@ -3,21 +3,9 @@
 # Admins manage every service. A member sees, adds, edits and deletes their
 # organization's services, and nothing else. A service a member adds always
 # belongs to their organization. Imported services are closed, not deleted.
-class ServicePolicy < ApplicationPolicy
-  def index?
-    admin? || member?
-  end
-
-  def show?
-    admin? || user&.member_of?(record) || false
-  end
-
+class ServicePolicy < OrganizationMemberPolicy
   def create?
     admin? || member?
-  end
-
-  def update?
-    show?
   end
 
   # Only a service added on this site can be deleted. An imported one would
@@ -26,17 +14,5 @@ class ServicePolicy < ApplicationPolicy
   # from its source instead.
   def destroy?
     show? && !record.imported?
-  end
-
-  class Scope < ApplicationPolicy::Scope
-    def resolve
-      if user&.admin?
-        scope.all
-      elsif user&.member?
-        scope.where(organization_id: user.organization_id)
-      else
-        scope.none
-      end
-    end
   end
 end
