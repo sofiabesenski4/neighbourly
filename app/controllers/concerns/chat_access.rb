@@ -1,8 +1,12 @@
 module ChatAccess
   extend ActiveSupport::Concern
 
+  UNAVAILABLE = "Chat is temporarily unavailable. Please try again later."
+
   included do
-    before_action :prevent_guest_chat_caching
+    # A guest conversation lives only in this tab, so a shared computer's back
+    # button or cache should not bring it back.
+    before_action :no_store, unless: :user_signed_in?
     helper_method :conversation_path
   end
 
@@ -29,10 +33,6 @@ module ChatAccess
 
   def conversation_path(chat)
     chat.guest? ? guest_chat_path(chat) : chat_path(chat)
-  end
-
-  def prevent_guest_chat_caching
-    response.set_header("Cache-Control", "no-store") unless user_signed_in?
   end
 
   def set_recent_chats

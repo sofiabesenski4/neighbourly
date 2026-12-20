@@ -5,15 +5,10 @@ class ChatResponsesController < ApplicationController
   before_action :set_chat_response, except: :latest
   after_action :verify_authorized
 
+  include ChatReplyRateLimit
+
   # Retrying spends the same API budget as sending another message.
-  rate_limit to: 10, within: 1.minute,
-    by: :chat_budget_key,
-    with: -> { rate_limit_exceeded("You're sending messages faster than we can answer them. Please wait a moment.") },
-    only: :retry_response, name: "burst", scope: "chat_replies"
-  rate_limit to: 100, within: 1.hour,
-    by: :chat_budget_key,
-    with: -> { rate_limit_exceeded("You've sent a lot of messages in the past hour. Please try again later.") },
-    only: :retry_response, name: "sustained", scope: "chat_replies"
+  limit_chat_replies only: :retry_response
 
   def retry_response
     case @chat_response.retry!(expected_token: params[:attempt_token].presence)
@@ -24,7 +19,7 @@ class ChatResponsesController < ApplicationController
       end
     when :unavailable
       message = if @chat.guest?
-        "Chat is temporarily unavailable. Please try again later."
+        UNAVAILABLE
       else
         "The model used for this reply is unavailable. Choose an available model and send your question again."
       end
@@ -51,7 +46,7 @@ class ChatResponsesController < ApplicationController
     boundary = Integer(params[:after_response_id], exception: false).to_i.clamp(0, latest_response&.id || 0)
     responses = @chat.chat_responses.where(id: boundary..).includes(:user_message,
       assistant_message: [:ruby_llm_usages, :ruby_llm_tool_calls, {rag_documents: :source}]).order(:id).to_a
-    response.set_header("Cache-Control", "no-store")
+    no_store
     response.set_header("X-Chat-Response-Boundary", latest_response&.id.to_i.to_s)
     respond_to do |format|
       format.turbo_stream do
