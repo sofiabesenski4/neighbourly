@@ -80,7 +80,7 @@ class ChatResponse < ApplicationRecord
     with_lock do
       return false if expected_token && expected_token != attempt_token
       if queued?
-        update!(status: "cancelled", error_message: nil, finished_at: Time.current, heartbeat_at: Time.current)
+        finish!("cancelled")
       elsif RUNNING_STATUSES.include?(status)
         # Keep the chat occupied until its worker has saved any partial reply.
         update!(status: "cancelling", error_message: nil, heartbeat_at: Time.current)
@@ -93,7 +93,7 @@ class ChatResponse < ApplicationRecord
     with_lock do
       return false unless current_attempt? && cancelling?
 
-      update!(status: "cancelled", error_message: nil, finished_at: Time.current, heartbeat_at: Time.current)
+      finish!("cancelled")
       true
     end
   end
@@ -131,7 +131,7 @@ class ChatResponse < ApplicationRecord
 
   def fail!(message = FAILED_MESSAGE)
     with_lock do
-      update!(status: "failed", error_message: message, finished_at: Time.current, heartbeat_at: Time.current) if current_attempt? && active? && !cancelling?
+      finish!("failed", message) if current_attempt? && active? && !cancelling?
     end
   end
 
@@ -139,9 +139,16 @@ class ChatResponse < ApplicationRecord
     with_lock do
       return false unless current_attempt? && active? && !cancelling?
 
-      update!(status: "completed", error_message: nil, finished_at: Time.current, heartbeat_at: Time.current)
+      finish!("completed")
       true
     end
+  end
+
+  # Its worker went quiet for too long, so it ends with message for the
+  # person to see. One already being cancelled just ends cancelled. The
+  # caller holds the lock.
+  def expire!(message)
+    cancelling? ? finish!("cancelled") : finish!("failed", message)
   end
 
   def heartbeat!
@@ -185,6 +192,10 @@ class ChatResponse < ApplicationRecord
 
   private
 
+  def finish!(status, message = nil)
+    update!(status: status, error_message: message, finished_at: Time.current, heartbeat_at: Time.current)
+  end
+
   def assign_attempt_token
     self.attempt_token ||= SecureRandom.uuid
   end
@@ -198,8 +209,7 @@ class ChatResponse < ApplicationRecord
     with_lock do
       return unless attempt_token == token && queued?
 
-      update!(status: "failed", error_message: FAILED_MESSAGE,
-        finished_at: Time.current, heartbeat_at: Time.current)
+      finish!("failed", FAILED_MESSAGE)
     end
     Rails.error.report(error, context: {chat_response_id: id, chat_id: chat_id})
   rescue ActiveRecord::RecordNotFound

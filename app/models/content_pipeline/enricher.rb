@@ -16,13 +16,7 @@ module ContentPipeline
 
     # The details enrichment may add, each with the names a source might
     # already use for it. A service that has any of those keeps its own.
-    DETAILS = {
-      "eligibility" => ["eligibility", "gender"],
-      "ages" => ["ages", "age", "age range"],
-      "languages" => ["languages", "language", "language services"],
-      "intake" => ["intake", "intake info"],
-      "cost" => ["cost", "fee", "fees", "price"]
-    }.freeze
+    DETAILS = Service::DETAIL_HEADERS.merge("cost" => ["cost", "fee", "fees", "price"]).freeze
 
     ADDRESS_FIELDS = %i[street_address city province postal_code].freeze
     TEXT_FIELDS = %i[description hours phone email].freeze
@@ -95,12 +89,8 @@ module ContentPipeline
     # asked for it. A sign-off on the version it replaces is renewed rather
     # than lost, still by whoever made it and how.
     def back_with_filled_in_version(embedded)
-      previous = @service.current_service_document
-      link = @service.add_version!(via: "ai", by: @service.enrichment_requested_by, embedded: embedded)
-      return unless previous&.confirmed_at
-
-      link.update!(confirmed_at: @service.enriched_at, confirmed_by: previous.confirmed_by,
-        confirmation_method: previous.confirmation_method)
+      @service.add_version!(via: "ai", by: @service.enrichment_requested_by, embedded: embedded,
+        keep_confirmation: true, confirmed_at: @service.enriched_at)
     end
 
     # What the model is told, and what must still hold when its answer lands.

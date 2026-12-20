@@ -10,14 +10,7 @@ class ChatResponseRecovery
           next unless response.active?
           next if response.heartbeat_at > stale_after(response).ago
 
-          cancelled = response.cancelling?
-          message = response.queued? ? QUEUED_TIMEOUT_MESSAGE : INTERRUPTED_MESSAGE
-          response.update!(
-            status: cancelled ? "cancelled" : "failed",
-            error_message: cancelled ? nil : message,
-            finished_at: Time.current,
-            heartbeat_at: Time.current
-          )
+          response.expire!(response.queued? ? QUEUED_TIMEOUT_MESSAGE : INTERRUPTED_MESSAGE)
         end
       end
     end
