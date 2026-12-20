@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Guest chats", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }
   let(:question) { "Where can I get a free meal?" }
   let(:tab_key) { SecureRandom.hex(32) }

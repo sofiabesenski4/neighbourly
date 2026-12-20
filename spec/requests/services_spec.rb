@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Services", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:admin) { User.create!(email: "services-admin@example.com", password: "password123", admin: true) }
   let(:user) { User.create!(email: "services-member@example.com", password: "password123") }
   let(:organization) { Organization.create!(name: "Our Place Society") }

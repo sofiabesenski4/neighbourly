@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Stopping a chat response", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "stop-request@example.com", password: "password123") }
   let(:chat) { user.chats.create! }
   let(:record) { ChatResponse.enqueue!(chat: chat, content: "Find free meals", model: chat.model_id, provider: chat.provider) }

@@ -121,37 +121,20 @@ RSpec.describe MapPinLayout do
 
   describe "edge markers" do
     # Each resource is far enough off the page that its line is clear of the frame.
-    it "marks a resource due north at the top, pointing up" do
-      marker = layout(item(1, GeoPoint.new(lat: pandora.lat + 1, lng: pandora.lng))).edge_markers.first
+    it "marks a resource due north, south, east or west at that edge, pointing towards it" do
+      {
+        [1, 0] => [90, 262.5, 400 - inset],
+        [-1, 0] => [270, 262.5, inset],
+        [0, 1] => [0, 525 - inset, 200],
+        [0, -1] => [180, inset, 200]
+      }.each do |(north, east), (angle, x, y)|
+        marker = layout(item(1, GeoPoint.new(lat: pandora.lat + north, lng: pandora.lng + east))).edge_markers.first
 
-      expect(marker.x).to be_within(1e-9).of(262.5)
-      expect(marker.y).to be_within(1e-9).of(400 - inset)
-      expect(marker.angle_degrees).to eq(90)
-      expect(marker.min_km).to be_within(0.1).of(111.2)
-    end
-
-    it "marks a resource due south at the bottom, pointing down" do
-      marker = layout(item(1, GeoPoint.new(lat: pandora.lat - 1, lng: pandora.lng))).edge_markers.first
-
-      expect(marker.x).to be_within(1e-9).of(262.5)
-      expect(marker.y).to be_within(1e-9).of(inset)
-      expect(marker.angle_degrees).to eq(270)
-    end
-
-    it "marks a resource due east at the right, pointing right" do
-      marker = layout(item(1, GeoPoint.new(lat: pandora.lat, lng: pandora.lng + 1))).edge_markers.first
-
-      expect(marker.x).to be_within(1e-9).of(525 - inset)
-      expect(marker.y).to be_within(1e-9).of(200)
-      expect(marker.angle_degrees).to eq(0)
-    end
-
-    it "marks a resource due west at the left, pointing left" do
-      marker = layout(item(1, GeoPoint.new(lat: pandora.lat, lng: pandora.lng - 1))).edge_markers.first
-
-      expect(marker.x).to be_within(1e-9).of(inset)
-      expect(marker.y).to be_within(1e-9).of(200)
-      expect(marker.angle_degrees).to eq(180)
+        expect(marker.x).to be_within(1e-9).of(x)
+        expect(marker.y).to be_within(1e-9).of(y)
+        expect(marker.angle_degrees).to eq(angle)
+        expect(marker.min_km).to be_within(0.1).of(111.2) if north == 1
+      end
     end
 
     it "marks all four diagonals where their lines cross the inset border" do

@@ -13,6 +13,7 @@ RSpec.describe ContentPipeline::Ingester do
     %w[Food\ Banks Shelters].each { |name| Category.find_or_create_by!(name: name) }
   end
 
+  # Fetching is all #call adds to #ingest, which the rest of this file covers.
   describe "#call" do
     it "fetches, parses, embeds, and creates documents" do
       expect { ingester.call }.to change(Document, :count).by(1)
@@ -24,54 +25,6 @@ RSpec.describe ContentPipeline::Ingester do
       expect(doc.source).to eq(source)
       expect(doc.embedding).not_to be_nil
       expect(ContentPipeline::Embedder).to have_received(:embed).with(doc.content)
-    end
-
-    it "updates the source's last_fetched_at timestamp" do
-      freeze_time do
-        ingester.call
-        expect(source.reload.last_fetched_at).to eq(Time.current)
-      end
-    end
-
-    it "returns the number of chunks processed" do
-      expect(ingester.call).to eq(1)
-    end
-
-    it "upserts documents based on external_id (no duplicates)" do
-      ingester.call
-      expect { ingester.call }.not_to change(Document, :count)
-
-      # Content is updated in place
-      expect(Document.count).to eq(1)
-    end
-
-    context "with an HTML source" do
-      let(:source) { Source.create!(name: "Test HTML", url: "https://example.com/page", source_type: "html") }
-
-      let(:html_response) do
-        <<~HTML
-          <html>
-            <head><title>Resource Page</title></head>
-            <body>
-              <div class="content">
-                <p>Free meals available daily at 100 Harbour St.</p>
-              </div>
-            </body>
-          </html>
-        HTML
-      end
-
-      before do
-        allow_any_instance_of(ContentPipeline::Fetcher).to receive(:call).and_return(html_response)
-      end
-
-      it "uses the HTML parser and creates documents" do
-        expect { ingester.call }.to change(Document, :count).by(1)
-
-        doc = Document.last
-        expect(doc.content).to include("Free meals available daily")
-        expect(doc.title).to eq("Resource Page")
-      end
     end
   end
 
@@ -114,6 +67,7 @@ RSpec.describe ContentPipeline::Ingester do
         expect { ingester.ingest(html) }.to change(Document, :count).by(1)
 
         expect(Document.last.content).to include("Meals served daily")
+        expect(Document.last.title).to eq("Uploaded Page")
       end
 
       it "writes a page's new text even when its title is unchanged" do

@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Workspace conversation deletion", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "delete@example.com", password: "password123") }
   let(:chat) { user.chats.create! }
 

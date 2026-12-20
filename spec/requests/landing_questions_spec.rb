@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Landing questions", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "landing-question@example.com", password: "password123") }
   let(:question) { "Where can I get a free meal?\nSomewhere downtown today." }
   let(:model) { RubyLLM::Model.new(id: "claude-haiku-4-5", name: "Claude Haiku", provider: "anthropic") }

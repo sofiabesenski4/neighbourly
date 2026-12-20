@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Chat response progress", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "progress@example.com", password: "password123") }
   let(:chat) { user.chats.create! }
 

@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Sources", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:admin) { User.create!(email: "admin@example.com", password: "password123", password_confirmation: "password123", admin: true) }
 
   before { sign_in admin }

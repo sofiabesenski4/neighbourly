@@ -1,8 +1,6 @@
 require "rails_helper"
 
 RSpec.describe "Chat response reconciliation", type: :request do
-  include Devise::Test::IntegrationHelpers
-
   let(:user) { User.create!(email: "response-sync-request@example.com", password: "password123") }
   let(:chat) { user.chats.create!(title: "Meals") }
   let!(:record) { ChatResponse.enqueue!(chat: chat, content: "Find food", model: chat.model_id, provider: chat.provider) }

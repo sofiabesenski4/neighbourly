@@ -10,11 +10,8 @@ RSpec.describe "Sources", type: :system do
 
   let(:admin) { User.create!(email: "admin@example.com", password: "password123", admin: true) }
   let(:regular_user) { User.create!(email: "user@example.com", password: "password123", admin: false) }
-  let(:fake_vector) { Array.new(1536) { rand(-1.0..1.0) } }
 
   before do
-    allow(ContentPipeline::Embedder).to receive(:embed).and_return(fake_vector)
-
     # A CSV row's service is enriched after ingestion. Reply with what it fills in.
     stub_model_reply do |question|
       {name: JSON.parse(question[/^Service: (.*)$/, 1])["name"], categories: [], street_address: "", city: "Victoria", phone: ""}.to_json
@@ -283,55 +280,28 @@ RSpec.describe "Sources", type: :system do
     end
 
     describe "validation errors" do
-      it "requires a file to be uploaded" do
-        visit new_source_path
+      html_page = ["page.html", "<html><body>test</body></html>"]
+      [
+        {it: "requires a file to be uploaded", name: "No File", url: "https://example.com/nofile",
+         type: "HTML (web page)", file: nil, error: "File must be provided"},
+        {it: "rejects wrong file types for the source type", name: "Wrong Type", url: "https://example.com/wrong",
+         type: "HTML (web page)", file: ["data.csv", "Name\nHarbour Meals\n"], error: "File must be an .html file for HTML imports"},
+        {it: "rejects a non-CSV file for a CSV source", name: "Wrong Type", url: nil,
+         type: "CSV (spreadsheet rows)", file: html_page, error: "a .csv file for CSV imports"},
+        {it: "requires a source name", name: nil, url: "https://example.com/noname",
+         type: "HTML (web page)", file: html_page, error: "Name can't be blank"}
+      ].each do |form|
+        it form[:it] do
+          visit new_source_path
 
-        fill_in "Import name", with: "No File"
-        fill_in "Origin URL", with: "https://example.com/nofile"
-        select "HTML (web page)", from: "Data type"
-        click_button "Upload and ingest"
+          fill_in "Import name", with: form[:name] if form[:name]
+          fill_in "Origin URL", with: form[:url] if form[:url]
+          select form[:type], from: "Data type"
+          attach_file "Upload file", create_temp_file(*form[:file]).path if form[:file]
+          click_button "Upload and ingest"
 
-        expect(page).to have_content("File must be provided")
-      end
-
-      it "rejects wrong file types for the source type" do
-        visit new_source_path
-
-        fill_in "Import name", with: "Wrong Type"
-        fill_in "Origin URL", with: "https://example.com/wrong"
-        select "HTML (web page)", from: "Data type"
-
-        file = create_temp_file("data.csv", "Name\nHarbour Meals\n")
-        attach_file "Upload file", file.path
-        click_button "Upload and ingest"
-
-        expect(page).to have_content("File must be an .html file for HTML imports")
-      end
-
-      it "rejects a non-CSV file for a CSV source" do
-        visit new_source_path
-
-        fill_in "Import name", with: "Wrong Type"
-        select "CSV (spreadsheet rows)", from: "Data type"
-
-        file = create_temp_file("page.html", "<html><body>test</body></html>")
-        attach_file "Upload file", file.path
-        click_button "Upload and ingest"
-
-        expect(page).to have_content("a .csv file for CSV imports")
-      end
-
-      it "requires a source name" do
-        visit new_source_path
-
-        fill_in "Origin URL", with: "https://example.com/noname"
-        select "HTML (web page)", from: "Data type"
-
-        file = create_temp_file("page.html", "<html><body>test</body></html>")
-        attach_file "Upload file", file.path
-        click_button "Upload and ingest"
-
-        expect(page).to have_content("Name can't be blank")
+          expect(page).to have_content(form[:error])
+        end
       end
     end
 
