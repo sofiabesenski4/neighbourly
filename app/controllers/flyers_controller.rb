@@ -2,7 +2,7 @@ class FlyersController < ApplicationController
   # The printout opens in its own tab rather than in a frame on this page, so this
   # screen keeps the app-wide policy that blocks all embedded content.
 
-  before_action :prevent_preview_caching, only: [:create, :from_questionnaire, :preview], if: -> { request.post? }
+  before_action :no_store, only: [:create, :from_questionnaire, :preview], if: -> { request.post? }
   before_action :reject_malformed_selection
 
   # Flyers are open to anonymous users so outreach workers and neighbours can
@@ -178,10 +178,6 @@ class FlyersController < ApplicationController
       filters.delete(:organizations)
     end
     filters
-  end
-
-  def prevent_preview_caching
-    response.set_header("Cache-Control", "no-store")
   end
 
   # Landmarks like "Central Library" and shorthand like "Douglas & Yates" don't get a

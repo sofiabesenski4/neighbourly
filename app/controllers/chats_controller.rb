@@ -25,42 +25,27 @@ class ChatsController < ApplicationController
   end
 
   def create
-    @chat = if user_signed_in?
-      current_user.chats.build
-    else
-      Chat.new(guest_session_digest: guest_chat_session.digest)
-    end
+    @chat = build_chat
     authorize @chat
 
     prompt = landing_question_request? ? @landing_question.prompt : submitted_prompt
     unless user_signed_in? || guest_chat_session.started?
-      message = "Enable JavaScript and reopen Chat to start a guest conversation."
-      return render_landing_error(message, status: :unprocessable_content) if landing_question_request?
-
-      return render_guest_start_error(prompt, message, :unprocessable_content)
+      return render_start_error(prompt, "Enable JavaScript and reopen Chat to start a guest conversation.", :unprocessable_content)
     end
     unless landing_question_request?
       @selected_model = nested_param(:chat, :model) if user_signed_in?
       question = LandingQuestion.new(prompt: prompt)
       unless question.valid?
-        return render_guest_start_error(prompt, question.errors[:prompt].first, :unprocessable_content)
+        return render_start_error(prompt, question.errors[:prompt].first, :unprocessable_content)
       end
     end
 
-    model_id = RubyLLM.config.default_model
-    if user_signed_in? && !landing_question_request?
-      model_id = nested_param(:chat, :model).presence || model_id
-    end
-    selected_model = ChatModelAvailability.new.find(model_id)
+    selected_model = ChatModelSelection.new(requested: nested_param(:chat, :model),
+      can_choose: user_signed_in? && !landing_question_request?).for_new_chat
     unless selected_model
-      if landing_question_request?
-        render_landing_error("Chat is temporarily unavailable. Please try again later.", status: :service_unavailable)
-      elsif @chat.guest?
-        render_guest_start_error(prompt, "Chat is temporarily unavailable. Please try again later.", :service_unavailable)
-      else
-        redirect_to new_chat_path, alert: "That model is unavailable. Please choose an available model.", status: :see_other
-      end
-      return
+      return render_start_error(prompt, UNAVAILABLE, :service_unavailable) if landing_question_request? || @chat.guest?
+
+      return redirect_to new_chat_path, alert: "That model is unavailable. Please choose an available model.", status: :see_other
     end
     @chat.model = selected_model
 
@@ -74,14 +59,9 @@ class ChatsController < ApplicationController
       redirect_to conversation_path(@chat), notice: "Chat was successfully created.", status: :see_other
     end
   rescue ActiveRecord::RecordInvalid
-    message = "We couldn't start your chat. Please try again."
-    if landing_question_request?
-      render_landing_error(message, status: :unprocessable_content)
-    elsif @chat.guest?
-      render_guest_start_error(prompt, message, :unprocessable_content)
-    else
-      raise
-    end
+    raise unless landing_question_request? || @chat.guest?
+
+    render_start_error(prompt, "We couldn't start your chat. Please try again.", :unprocessable_content)
   end
 
   def show
@@ -104,12 +84,11 @@ class ChatsController < ApplicationController
               notice: "Chat was successfully destroyed.", status: :see_other
           end
         end
-      else
-        redirect_to new_chat_path, notice: "Chat was successfully destroyed.", status: :see_other
+        return
       end
-    else
-      redirect_to new_chat_path, notice: "Chat was successfully destroyed.", status: :see_other
     end
+
+    redirect_to new_chat_path, notice: "Chat was successfully destroyed.", status: :see_other
   end
 
   private
@@ -131,6 +110,12 @@ class ChatsController < ApplicationController
     session[:landing_question_token] = token if token
   end
 
+  def build_chat
+    return current_user.chats.build if user_signed_in?
+
+    Chat.new(guest_session_digest: guest_chat_session.digest)
+  end
+
   def submitted_prompt
     input = params[:chat]
     prompt = input[:prompt] if input.is_a?(ActionController::Parameters)
@@ -143,6 +128,15 @@ class ChatsController < ApplicationController
     render "pages/home", status: status
   end
 
+  # A landing page question goes back to the home page, everything else to the new chat form.
+  def render_start_error(prompt, message, status)
+    if landing_question_request?
+      render_landing_error(message, status: status)
+    else
+      render_guest_start_error(prompt, message, status)
+    end
+  end
+
   def render_guest_start_error(prompt, message, status)
     @guest_prompt = prompt
     @chat.errors.add(:base, message)
@@ -152,10 +146,9 @@ class ChatsController < ApplicationController
 
   def chat_start_limit_exceeded(message)
     return rate_limit_exceeded(message) if user_signed_in?
-    return render_landing_error(message, status: :too_many_requests) if landing_question_request?
 
-    @chat = Chat.new
-    render_guest_start_error(submitted_prompt, message, :too_many_requests)
+    @chat = Chat.new unless landing_question_request?
+    render_start_error(submitted_prompt, message, :too_many_requests)
   end
 
   def set_chat

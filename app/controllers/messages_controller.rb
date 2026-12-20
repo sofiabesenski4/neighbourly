@@ -4,17 +4,11 @@ class MessagesController < ApplicationController
   before_action :set_chat
   after_action :verify_authorized
 
+  include ChatReplyRateLimit
+
   # Each message enqueues a ChatResponseJob, so this is the hottest path to our
-  # API keys. The burst limit leaves room for normal back-and-forth typing while
-  # the sustained limit caps what a script can spend in an hour.
-  rate_limit to: 10, within: 1.minute,
-    by: :chat_budget_key,
-    with: -> { rate_limit_exceeded("You're sending messages faster than we can answer them. Please wait a moment.") },
-    only: :create, name: "burst", scope: "chat_replies"
-  rate_limit to: 100, within: 1.hour,
-    by: :chat_budget_key,
-    with: -> { rate_limit_exceeded("You've sent a lot of messages in the past hour. Please try again later.") },
-    only: :create, name: "sustained", scope: "chat_replies"
+  # API keys.
+  limit_chat_replies only: :create
 
   def create
     authorize @chat, :update?
@@ -22,10 +16,10 @@ class MessagesController < ApplicationController
     content = input[:content] if input.is_a?(ActionController::Parameters)
     # Browsers send a line break as two characters but count it as one.
     content = content.gsub("\r\n", "\n") if content.is_a?(String)
-    if content.is_a?(String) && content.length > LandingQuestion::MAX_LENGTH
+    if LandingQuestion.too_long?(content)
       @selected_model = input[:model].presence unless @chat.guest?
       @message = @chat.messages.build(content: content)
-      @message.errors.add(:base, "Keep your message to 2,000 characters or fewer.")
+      @message.errors.add(:base, LandingQuestion.too_long_message("message"))
       return render_message_form(:unprocessable_content)
     end
     if @chat.guest? && (!content.is_a?(String) || content.blank?)
@@ -33,13 +27,10 @@ class MessagesController < ApplicationController
       return
     end
     if content.present?
-      requested_model = input[:model].presence unless @chat.guest?
-      selection = requested_model || @chat.model_id
-      provider = @chat.provider if requested_model.blank? || requested_model == @chat.model_id
-      selected_model = ChatModelAvailability.new.find(selection, provider: provider)
+      selected_model = ChatModelSelection.new(requested: input[:model], can_choose: !@chat.guest?).for_reply(@chat)
       unless selected_model
         alert = if @chat.guest?
-          "Chat is temporarily unavailable. Please try again later."
+          UNAVAILABLE
         else
           "That model is no longer available. Please choose another model."
         end

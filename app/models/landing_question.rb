@@ -6,8 +6,17 @@ class LandingQuestion
 
   attr_accessor :prompt
 
+  # Follow-up messages in a chat share this limit, so they say it the same way.
+  def self.too_long_message(noun)
+    "Keep your #{noun} to #{MAX_LENGTH.to_fs(:delimited)} characters or fewer."
+  end
+
+  def self.too_long?(text)
+    text.is_a?(String) && text.length > MAX_LENGTH
+  end
+
   validates :prompt, presence: {message: "Enter a question to start your chat."},
-    length: {maximum: MAX_LENGTH, message: "Keep your question to 2,000 characters or fewer."}
+    length: {maximum: MAX_LENGTH, message: too_long_message("question")}
 
   def self.restore(token)
     new(prompt: token.present? ? Rails.cache.read("landing_question:#{token}") : nil)
