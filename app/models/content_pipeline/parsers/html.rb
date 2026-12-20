@@ -3,9 +3,6 @@ module ContentPipeline
     # Parses HTML pages using Nokogiri. Extracts text content from the
     # <body>, then splits it into overlapping chunks suitable for embedding.
     class Html < Base
-      MAX_CHUNK_LENGTH = 1500 # characters (~375 tokens)
-      OVERLAP_LENGTH = 200  # characters of overlap between chunks
-
       def parse(raw_content)
         doc = Nokogiri::HTML(raw_content)
 

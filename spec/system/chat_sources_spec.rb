@@ -11,7 +11,10 @@ RSpec.describe "Chat sources", type: :system do
   let(:chat) { user.chats.create! }
   let(:source) { Source.create!(name: "Shelter Directory", url: "https://example.com/shelters", source_type: "html") }
   let(:question) { chat.messages.create!(role: "user", content: "Where can I find shelter?") }
-  let(:reply) { chat.messages.create!(role: "assistant", content: "Try the downtown shelter.") }
+  let(:reply) do
+    question
+    chat.messages.create!(role: "assistant", content: "Try the downtown shelter.")
+  end
   let(:document) do
     allow(ContentPipeline::Embedder).to receive(:embed).and_return(Array.new(1536, 0.1))
     Document.create!(title: "Downtown Shelter", content: "Open 24 hours. " * 30 + "Full reference ends here.", source: source)
@@ -23,19 +26,23 @@ RSpec.describe "Chat sources", type: :system do
     allow(rag_context).to receive(:augment).and_return(
       RagContext::Result.new(instructions: "reference instructions", documents: [document])
     )
-    allow_any_instance_of(Chat).to receive(:ask).and_yield(double("chunk", content: "Try the downtown shelter."))
-
-    question
-    reply
-
     login_as(user, scope: :user)
   end
 
   it "shows references only beneath the assistant after a streamed reply and after reload" do
+    allow(ChatResponseJob).to receive(:perform_later).and_return(true)
+    response = ChatResponse.enqueue!(chat: chat, content: "Where can I find shelter?", model: chat.model_id, provider: chat.provider)
+    # Only the provider is stubbed, so the reply is saved and its references broadcast for real.
+    allow_any_instance_of(chat.to_llm.provider.class).to receive(:complete) do |_provider, _messages, **_options, &stream|
+      stream&.call(RubyLLM::Chunk.new(role: :assistant, content: "Try the downtown shelter."))
+      RubyLLM::Message.new(role: :assistant, content: "Try the downtown shelter.", model: chat.model_id, input_tokens: 10, output_tokens: 5)
+    end
     visit chat_path(chat)
     expect(page).to have_css("turbo-cable-stream-source[connected]", visible: :all)
 
-    ChatResponseJob.perform_now(chat.id, "Where can I find shelter?")
+    ChatResponseJob.perform_now(chat.id, response.user_message.content, response_id: response.id, attempt_token: response.attempt_token)
+    question = response.user_message
+    reply = response.reload.assistant_message
 
     expect(page).to have_css("summary", text: "References · 1", count: 1)
     within("#message_#{question.id}") do
@@ -107,6 +114,7 @@ RSpec.describe "Chat sources", type: :system do
   end
 
   it "does not show a references control when no documents are associated" do
+    reply
     visit chat_path(chat)
 
     expect(page).to have_content("Try the downtown shelter.")

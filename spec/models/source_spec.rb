@@ -83,14 +83,6 @@ RSpec.describe Source, type: :model do
       Source.create!(name: "CSV Source", source_type: "csv")
     end
 
-    it ".html_sources returns only html sources" do
-      expect(Source.html_sources.pluck(:name)).to eq(["HTML Source"])
-    end
-
-    it ".csv_sources returns only csv sources" do
-      expect(Source.csv_sources.pluck(:name)).to eq(["CSV Source"])
-    end
-
     it ".fetchable returns only parsed sources with a url" do
       Source.create!(name: "Linked CSV", url: "https://example.com/data.csv", source_type: "csv")
       Source.form_entry_source
@@ -152,7 +144,7 @@ RSpec.describe Source, type: :model do
       allow(Source).to receive(:find_by).with(source_type: "form").and_return(nil)
 
       expect(Source.form_entry_source).to eq(made_meanwhile)
-      expect(Source.form_sources.count).to eq(1)
+      expect(Source.where(source_type: "form").count).to eq(1)
     end
   end
 
