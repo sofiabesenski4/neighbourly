@@ -1,41 +1,11 @@
 # frozen_string_literal: true
 
-class DocumentPolicy < ApplicationPolicy
-  def index?
-    admin?
-  end
+class DocumentPolicy < AdminOnlyPolicy
+  admins_may :index, :show, :create, :update, :destroy
 
-  def show?
-    admin?
-  end
-
-  def new?
-    admin?
-  end
-
-  def create?
-    admin?
-  end
-
-  def edit?
-    admin?
-  end
-
-  def update?
-    admin?
-  end
-
-  def destroy?
-    admin?
-  end
-
-  class Scope < ApplicationPolicy::Scope
+  class Scope < AdminOnlyPolicy::Scope
     def resolve
-      if user&.admin?
-        scope.joins(:source).where(sources: {source_type: "form"})
-      else
-        scope.none
-      end
+      super.joins(:source).where(sources: {source_type: "form"})
     end
   end
 end

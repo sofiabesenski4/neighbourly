@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-class AdminPolicy < ApplicationPolicy
-  def index?
-    admin?
-  end
+class AdminPolicy < AdminOnlyPolicy
+  admins_may :index
 end

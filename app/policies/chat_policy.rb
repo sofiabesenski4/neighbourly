@@ -13,16 +13,8 @@ class ChatPolicy < ApplicationPolicy
     user.present?
   end
 
-  def new?
-    create?
-  end
-
   def update?
     show?
-  end
-
-  def edit?
-    update?
   end
 
   def destroy?

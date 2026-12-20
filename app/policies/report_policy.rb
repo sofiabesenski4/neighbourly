@@ -1,25 +1,11 @@
 # frozen_string_literal: true
 
-class ReportPolicy < ApplicationPolicy
-  def index?
-    admin?
-  end
+# Anyone, signed in or not, can report a document. Only admins read and
+# resolve reports.
+class ReportPolicy < AdminOnlyPolicy
+  admins_may :index, :update
 
   def create?
     true
-  end
-
-  def update?
-    admin?
-  end
-
-  class Scope < ApplicationPolicy::Scope
-    def resolve
-      if user&.admin?
-        scope.all
-      else
-        scope.none
-      end
-    end
   end
 end
