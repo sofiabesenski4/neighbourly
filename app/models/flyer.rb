@@ -68,36 +68,24 @@ class Flyer
     Category.order(:name, :id).pluck(:id, :name).to_h.transform_keys(&:to_s)
   end
 
-  def categories=(value)
-    super(Array(value).compact_blank.map(&:to_s).uniq)
-  end
-
   # Organizations offering at least one service a printout could list, by ID
   # as a string, like available_categories.
   def self.available_organizations
     Organization.where(id: Service.visible.select(:organization_id)).alphabetical.pluck(:id, :name).to_h.transform_keys(&:to_s)
   end
 
-  def organizations=(value)
-    super(value.nil? ? nil : Array(value).compact_blank.map(&:to_s).uniq)
+  def categories=(value)
+    super(id_list(value))
   end
 
   # A missing list is the standard form submission. An explicit empty list
   # means the person removed every resource from their printout.
-  def service_ids=(value)
-    super(value.nil? ? nil : Array(value).compact_blank.map(&:to_s).uniq)
+  %i[organizations service_ids].each do |name|
+    define_method(:"#{name}=") { |value| super(value.nil? ? nil : id_list(value)) }
   end
 
-  def near=(value)
-    super(value.to_s.strip.presence)
-  end
-
-  def lat=(value)
-    super(value.to_s.strip.presence)
-  end
-
-  def lng=(value)
-    super(value.to_s.strip.presence)
+  %i[near lat lng].each do |name|
+    define_method(:"#{name}=") { |value| super(value.to_s.strip.presence) }
   end
 
   # The submitted device location as a GeoPoint, or nil if there isn't a usable one.
@@ -125,6 +113,49 @@ class Flyer
     end
   end
 
+  # The filters CategorySearch and FlyerGenerator apply, so the preview and the
+  # printout list the same resources.
+  def search_filters
+    filters = self.filters
+    # A complete manual selection is the full guide, including uncategorized resources.
+    if sort != SELECTION_SORT && categories.any? && categories.size == self.class.available_categories.size
+      filters[:categories] = []
+    end
+    if organizations.present? && organizations.size == self.class.available_organizations.size
+      filters.delete(:organizations)
+    end
+    filters[:service_ids] = service_ids if service_ids
+    filters
+  end
+
+  # Why a printout came out empty, checking the most specific choice first.
+  def empty_result_message
+    if service_ids
+      "None of the selected resources are available to print. Refresh the preview and choose again."
+    elsif organizations == []
+      "Choose at least one organization to print."
+    elsif query.present?
+      "No resources match your search."
+    elsif search_filters[:organizations]
+      "No resources from those organizations match. Try another selection."
+    elsif categories.empty?
+      "No resources are available to print."
+    else
+      "No resources matched those categories. Try another selection."
+    end
+  end
+
+  # Where the printout measures distances from, if anywhere. Coordinates are used when
+  # the page has them, which never calls the geocoder. The preview only uses those, so
+  # that changing categories can't send anything to an outside service.
+  # With lookup, a typed place alone is looked up: that's the form without
+  # JavaScript, or a place the builder couldn't check during an outage.
+  def origin(lookup: false)
+    return FlyerOrigin.from_coordinates(coordinates, label: near) if coordinates
+
+    FlyerOrigin.locate(near) if lookup && near
+  end
+
   def pdf_options
     {}.tap do |options|
       options[:detail_level] = detail_level if sort == SELECTION_SORT && detail_level == "summary"
@@ -142,6 +173,10 @@ class Flyer
   end
 
   private
+
+  def id_list(value)
+    Array(value).compact_blank.map(&:to_s).uniq
+  end
 
   def details_are_supported
     return if details.nil?

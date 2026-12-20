@@ -134,4 +134,26 @@ RSpec.describe Flyer, type: :model do
       expect(Flyer.new(categories: [invalid])).not_to be_valid
     end
   end
+
+  describe "#search_filters" do
+    it "prints the full guide for every category, unless the person picked resources by hand" do
+      every = [meals.id.to_s, shelters.id.to_s]
+
+      expect(Flyer.new(categories: every).search_filters).to eq(categories: [])
+      expect(Flyer.new(categories: every, sort: Flyer::SELECTION_SORT, service_ids: ["1"]).search_filters)
+        .to eq(categories: every, sort: Flyer::SELECTION_SORT, service_ids: ["1"])
+    end
+  end
+
+  describe "#empty_result_message" do
+    it "names the most specific choice that left the printout empty" do
+      organization = Organization.create!(name: "Our Place Society")
+      Source.form_entry_source.services.create!(name: "Lunch", organization: organization)
+      Source.form_entry_source.services.create!(name: "Clinic", organization: Organization.create!(name: "Clinic"))
+
+      expect(Flyer.new(service_ids: ["1"], organizations: []).empty_result_message).to start_with("None of the selected resources")
+      expect(Flyer.new(query: "meals", organizations: [organization.id.to_s]).empty_result_message).to eq("No resources match your search.")
+      expect(Flyer.new(organizations: [organization.id.to_s]).empty_result_message).to start_with("No resources from those organizations")
+    end
+  end
 end
