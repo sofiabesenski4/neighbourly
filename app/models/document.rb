@@ -70,6 +70,12 @@ class Document < ApplicationRecord
     service&.source || source
   end
 
+  # Where accepting a report takes it out of. A row read into a service
+  # also leaves printouts, which list services.
+  def removal_places
+    service ? "search results and printouts" : "search results"
+  end
+
   # A newer document backs its service now. It is kept as a record, but out
   # of search.
   def superseded?

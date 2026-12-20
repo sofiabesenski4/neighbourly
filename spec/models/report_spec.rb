@@ -28,7 +28,7 @@ RSpec.describe Report, type: :model do
     end
 
     it "requires a status in the allowed list" do
-      Report::STATUSES.each do |status|
+      Report.statuses.each_value do |status|
         expect(build_report(status: status)).to be_valid
       end
       expect(build_report(status: "archived")).not_to be_valid
@@ -48,7 +48,7 @@ RSpec.describe Report, type: :model do
 
     it "defaults status to pending" do
       report = Report.new
-      expect(report.status).to eq("pending")
+      expect(report).to be_pending
     end
   end
 
@@ -109,24 +109,88 @@ RSpec.describe Report, type: :model do
     end
   end
 
-  describe "status predicates" do
-    it "#pending? returns true for pending status" do
-      report = build_report(status: "pending")
-      expect(report.pending?).to be true
-      expect(report.valid_report?).to be false
-      expect(report.dismissed?).to be false
+  it "stores an accepted report as valid" do
+    report = build_report(status: "accepted").tap(&:save!)
+
+    expect(report.read_attribute_before_type_cast(:status)).to eq("valid")
+    expect(Report.find_by(status: "valid")).to be_accepted
+  end
+
+  describe "#accept!" do
+    let(:report) { build_report.tap(&:save!) }
+
+    it "accepts every pending report on the document and takes it out of search" do
+      other = build_report(reason: "offensive").tap(&:save!)
+      dismissed = build_report(reason: "unclear", status: "dismissed").tap(&:save!)
+
+      expect(report.accept!).to be(true)
+
+      expect([report.reload, other.reload]).to all(be_accepted)
+      expect(dismissed.reload).to be_dismissed
+      expect(document.reload.embedding).to be_nil
     end
 
-    it "#valid_report? returns true for valid status" do
-      report = build_report(status: "valid")
-      expect(report.valid_report?).to be true
-      expect(report.pending?).to be false
+    it "removes the service the document backs, whichever version was reported" do
+      service = backed_service(source.services, name: "Test Doc", document: document)
+      newer = source.documents.create!(title: "Test Doc", content: "Test Doc\nHours: Noon")
+      service.back_with!(newer, via: "import")
+
+      report.accept!
+
+      expect(service.reload).to be_removed
+      expect(newer.reload.embedding).to be_nil
+      expect(report).to be_needs_confirmation
     end
 
-    it "#dismissed? returns true for dismissed status" do
-      report = build_report(status: "dismissed")
-      expect(report.dismissed?).to be true
-      expect(report.pending?).to be false
+    it "accepts nothing, and removes nothing, when the report was already handled" do
+      service = backed_service(source.services, name: "Test Doc", document: document)
+      report.update!(status: "dismissed")
+
+      expect(report.accept!).to be(false)
+      expect(report.reload).to be_dismissed
+      expect(service.reload).not_to be_removed
+    end
+
+    it "accepts nothing when the service can't be removed" do
+      service = backed_service(source.services, name: "Test Doc", document: document)
+      allow_any_instance_of(Service).to receive(:remove!).and_raise(ActiveRecord::RecordInvalid)
+
+      expect { report.accept! }.to raise_error(ActiveRecord::RecordInvalid)
+      expect(report.reload).to be_pending
+      expect(document.reload.embedding).not_to be_nil
+      expect(service.reload).not_to be_removed
+    end
+  end
+
+  describe "#dismiss!" do
+    let(:report) { build_report.tap(&:save!) }
+
+    it "dismisses a pending report and leaves its service alone" do
+      service = backed_service(source.services, name: "Test Doc", document: document)
+
+      expect(report.dismiss!).to be(true)
+      expect(report.reload).to be_dismissed
+      expect(service.reload).not_to be_removed
+    end
+
+    it "leaves a report another moderator accepted meanwhile as they decided" do
+      report.update!(status: "accepted")
+
+      expect(report.dismiss!).to be(false)
+      expect(report.reload).to be_accepted
+    end
+  end
+
+  describe "#needs_confirmation?" do
+    it "is only while an accepted report's service stays removed" do
+      service = backed_service(source.services, name: "Test Doc", document: document)
+      report = build_report(status: "accepted")
+      expect(report).not_to be_needs_confirmation
+
+      service.update!(removed_at: Time.current)
+      report.document.reload
+      expect(report).to be_needs_confirmation
+      expect(build_report).not_to be_needs_confirmation
     end
   end
 end
