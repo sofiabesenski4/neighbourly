@@ -120,7 +120,7 @@ RSpec.describe Document, type: :model do
       allow(ContentPipeline::Embedder).to receive(:embed).and_raise(RubyLLM::Error.new("API down"))
       document.content = "updated"
 
-      expect(document.save_with_category_names(["Meals"])).to be false
+      expect { document.save_with_category_names!(["Meals"]) }.to raise_error(ActiveRecord::RecordNotSaved)
 
       expect(old_category.reload.documents).to eq([document])
       expect(Category.find_by!(name: "Meals").documents).to be_empty
@@ -175,26 +175,6 @@ RSpec.describe Document, type: :model do
       expect(doc).not_to be_persisted
       expect(doc.embedding).to be_nil
       expect(doc.errors[:base]).to include(a_string_matching(/Failed to generate embedding.*empty vector/))
-    end
-  end
-
-  describe ".in_categories" do
-    it "matches any selected association and returns each document once" do
-      meals = Category.create!(name: "Meals")
-      showers = Category.create!(name: "Showers")
-      meal_program = source.documents.create!(content: "Meals", categories: [meals])
-      drop_in = source.documents.create!(content: "Drop-in", categories: [meals, showers])
-      source.documents.create!(content: "Untagged", metadata: {categories: ["Meals"]})
-
-      expect(Document.in_categories([meals.id, showers.id])).to contain_exactly(meal_program, drop_in)
-    end
-
-    it "does not match names instead of category IDs" do
-      meals = Category.create!(name: "Meals")
-      source.documents.create!(content: "Meals", categories: [meals])
-
-      expect(Document.in_categories(["Meals"])).to be_empty
-      expect(Document.in_categories([])).to be_empty
     end
   end
 

@@ -20,10 +20,6 @@ class Document < ApplicationRecord
 
   scope :with_embeddings, -> { where.not(embedding: nil) }
 
-  scope :in_categories, ->(category_ids) {
-    joins(:categories).where(categories: {id: category_ids}).distinct
-  }
-
   def category_names
     categories.map(&:name)
   end
@@ -80,12 +76,11 @@ class Document < ApplicationRecord
     service_document&.superseded_at.present?
   end
 
-  def save_with_category_names(names)
-    persist_with_categories(names) { save }
-  end
-
   def save_with_category_names!(names)
-    persist_with_categories(names) { save! }
+    transaction do
+      self.category_names = names
+      save!
+    end
   end
 
   scope :search_by_similarity, ->(query_text, limit: 5) {
@@ -106,17 +101,6 @@ class Document < ApplicationRecord
       lat: data["lat"],
       lng: data["lng"]
     ).tap(&:readonly!)
-  end
-
-  def persist_with_categories(names)
-    result = nil
-    self.class.transaction do
-      self.category_names = names
-      result = yield
-      raise ActiveRecord::Rollback if result == false
-    end
-    association(:categories).reset if result == false
-    result
   end
 
   def generate_embedding

@@ -48,18 +48,6 @@ class Chat < ApplicationRecord
       locals: {chat: self}
   end
 
-  def broadcast_reply_failed
-    # Turbo replaces an existing direct child with the same ID on append.
-    broadcast_append_to stream_name,
-      target: "messages",
-      partial: "messages/reply_failed",
-      locals: {chat: self}
-  end
-
-  def broadcast_reply_succeeded
-    broadcast_remove_to stream_name, target: "chat_#{id}_reply_failed"
-  end
-
   private
 
   def require_one_owner

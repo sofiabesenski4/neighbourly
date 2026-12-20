@@ -22,9 +22,6 @@ class Source < ApplicationRecord
     {pending: "pending", ingesting: "ingesting", succeeded: "succeeded", failed: "failed"},
     prefix: :ingestion, validate: {allow_nil: true}
 
-  scope :html_sources, -> { where(source_type: "html") }
-  scope :form_sources, -> { where(source_type: "form") }
-  scope :csv_sources, -> { where(source_type: "csv") }
   # Sources the pipeline can re-fetch: a parsed type with an origin URL.
   # Form entries and URL-less uploads have nothing to fetch.
   # A source being deleted is left out.
