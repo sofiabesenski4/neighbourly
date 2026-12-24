@@ -94,7 +94,7 @@ gem "prawn", "~> 2.5"
 gem "rqrcode_core", "~> 2.1"
 
 group :test do
-  gem "pdf-reader", "~> 2.15"
+  gem "pdf-reader", "~> 2.17"
 
   # Splits spec files across parallel CI runners by recorded run time.
   gem "knapsack", "~> 4.0"
